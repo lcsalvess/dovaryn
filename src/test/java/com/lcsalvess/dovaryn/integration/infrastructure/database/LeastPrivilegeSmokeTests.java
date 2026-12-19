@@ -3,6 +3,8 @@ package com.lcsalvess.dovaryn.integration.infrastructure.database;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -19,6 +21,7 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.callback.Context;
 import org.flywaydb.core.api.callback.Event;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -56,33 +59,48 @@ class LeastPrivilegeSmokeTests {
 
   private static final String CORE_SCHEMA = "dovaryn_core";
 
-  private static String url;
-  private static String migratorUser;
-  private static String migratorPassword;
-  private static String appUser;
-  private static String appPassword;
+  private static final List<String> DEDICATED_SCHEMA_RELATIONS = List.of(
+      "accounts",
+      "addresses",
+      "audit_events",
+      "audit_event_query_snapshots",
+      "audit_event_query_snapshot_items",
+      "checking_accounts",
+      "clients",
+      "savings_accounts",
+      "transaction_idempotency_requests",
+      "transactions",
+      "users",
+      "flyway_schema_history",
+      "account_number_seq",
+      "employee_id_seq"
+  );
+
+  private static final List<String> DEDICATED_SCHEMA_FUNCTIONS = List.of(
+      "next_employee_id()",
+      "audit_events_reject_change()",
+      "transactions_reject_change()",
+      "validate_user_identity_before_insert()",
+      "prevent_user_identity_update()"
+  );
+
+  private static TestCredentials credentials;
 
   @BeforeAll
   static void migrateAsMigrator() throws SQLException {
-    url = System.getenv("PRIVILEGE_TEST_DB_URL");
-    migratorUser = System.getenv("PRIVILEGE_TEST_MIGRATOR_USER");
-    migratorPassword = System.getenv("PRIVILEGE_TEST_MIGRATOR_PASSWORD");
-    appUser = System.getenv("PRIVILEGE_TEST_APP_USER");
-    appPassword = System.getenv("PRIVILEGE_TEST_APP_PASSWORD");
-
-    assumeTrue(
-        url != null && migratorUser != null && migratorPassword != null
-            && appUser != null && appPassword != null,
-        "PRIVILEGE_TEST_* environment variables are not set"
-    );
+    credentials = TestCredentials.fromEnvironment();
 
     assertTrue(
-        hasSchemaPrivilege(migratorUser, "public", "CREATE"),
+        migratorCanCreateInPublic(),
         "Bootstrap must grant temporary CREATE on public before V35."
     );
 
     Flyway.configure()
-        .dataSource(url, migratorUser, migratorPassword)
+        .dataSource(
+            credentials.databaseUrl(),
+            credentials.migratorUsername(),
+            credentials.migratorPassword()
+        )
         .defaultSchema(CORE_SCHEMA)
         .locations("filesystem:database/migration")
         .callbackLocations(
@@ -94,7 +112,7 @@ class LeastPrivilegeSmokeTests {
         .migrate();
 
     assertFalse(
-        hasSchemaPrivilege(migratorUser, "public", "CREATE"),
+        migratorCanCreateInPublic(),
         "The afterMigrate callback must revoke temporary CREATE on public."
     );
   }
@@ -102,59 +120,34 @@ class LeastPrivilegeSmokeTests {
   @Test
   @DisplayName("Application objects and Flyway history reside only in the dedicated schema")
   void shouldKeepApplicationObjectsInDedicatedSchema() throws SQLException {
-    String sql =
-        """
-        SELECT
-            to_regclass('dovaryn_core.accounts') IS NOT NULL
-            AND to_regclass('dovaryn_core.addresses') IS NOT NULL
-            AND to_regclass('dovaryn_core.audit_events') IS NOT NULL
-            AND to_regclass('dovaryn_core.audit_event_query_snapshots') IS NOT NULL
-            AND to_regclass('dovaryn_core.audit_event_query_snapshot_items') IS NOT NULL
-            AND to_regclass('dovaryn_core.checking_accounts') IS NOT NULL
-            AND to_regclass('dovaryn_core.clients') IS NOT NULL
-            AND to_regclass('dovaryn_core.savings_accounts') IS NOT NULL
-            AND to_regclass('dovaryn_core.transaction_idempotency_requests') IS NOT NULL
-            AND to_regclass('dovaryn_core.transactions') IS NOT NULL
-            AND to_regclass('dovaryn_core.users') IS NOT NULL
-            AND to_regclass('dovaryn_core.flyway_schema_history') IS NOT NULL
-            AND to_regclass('dovaryn_core.account_number_seq') IS NOT NULL
-            AND to_regclass('dovaryn_core.employee_id_seq') IS NOT NULL
-            AND to_regprocedure('dovaryn_core.next_employee_id()') IS NOT NULL
-            AND to_regprocedure('dovaryn_core.audit_events_reject_change()') IS NOT NULL
-            AND to_regprocedure('dovaryn_core.transactions_reject_change()') IS NOT NULL
-            AND to_regprocedure('dovaryn_core.validate_user_identity_before_insert()') IS NOT NULL
-            AND to_regprocedure('dovaryn_core.prevent_user_identity_update()') IS NOT NULL
-            AND to_regclass('public.accounts') IS NULL
-            AND to_regclass('public.addresses') IS NULL
-            AND to_regclass('public.audit_events') IS NULL
-            AND to_regclass('public.audit_event_query_snapshots') IS NULL
-            AND to_regclass('public.audit_event_query_snapshot_items') IS NULL
-            AND to_regclass('public.checking_accounts') IS NULL
-            AND to_regclass('public.clients') IS NULL
-            AND to_regclass('public.savings_accounts') IS NULL
-            AND to_regclass('public.transaction_idempotency_requests') IS NULL
-            AND to_regclass('public.transactions') IS NULL
-            AND to_regclass('public.users') IS NULL
-            AND to_regclass('public.flyway_schema_history') IS NULL
-            AND to_regclass('public.account_number_seq') IS NULL
-            AND to_regclass('public.employee_id_seq') IS NULL
-            AND to_regprocedure('public.next_employee_id()') IS NULL
-            AND to_regprocedure('public.audit_events_reject_change()') IS NULL
-            AND to_regprocedure('public.transactions_reject_change()') IS NULL
-            AND to_regprocedure('public.validate_user_identity_before_insert()') IS NULL
-            AND to_regprocedure('public.prevent_user_identity_update()') IS NULL
-        """;
+    try (Connection connection = openMigratorConnection()) {
+      for (String relation : DEDICATED_SCHEMA_RELATIONS) {
+        String target = CORE_SCHEMA + "." + relation;
+        String legacy = "public." + relation;
 
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
-    );
-         Statement statement = connection.createStatement();
-         ResultSet resultSet = statement.executeQuery(sql)) {
-      assertTrue(resultSet.next());
-      assertTrue(
-          resultSet.getBoolean(1),
-          "Application objects and Flyway history must reside exclusively in dovaryn_core."
-      );
+        assertNotNull(
+            relationNameOrNull(connection, target),
+            () -> "Expected relation in dedicated schema: " + target
+        );
+        assertNull(
+            relationNameOrNull(connection, legacy),
+            () -> "Relation must not remain in public schema: " + legacy
+        );
+      }
+
+      for (String function : DEDICATED_SCHEMA_FUNCTIONS) {
+        String target = CORE_SCHEMA + "." + function;
+        String legacy = "public." + function;
+
+        assertNotNull(
+            functionNameOrNull(connection, target),
+            () -> "Expected function in dedicated schema: " + target
+        );
+        assertNull(
+            functionNameOrNull(connection, legacy),
+            () -> "Function must not remain in public schema: " + legacy
+        );
+      }
     }
   }
 
@@ -164,20 +157,27 @@ class LeastPrivilegeSmokeTests {
     String sql =
         """
         SELECT
-            has_schema_privilege(current_user, 'dovaryn_core', 'USAGE'),
-            has_schema_privilege(current_user, 'dovaryn_core', 'CREATE'),
+            has_schema_privilege(current_user, '%s', 'USAGE'),
+            has_schema_privilege(current_user, '%s', 'CREATE'),
             has_schema_privilege(current_user, 'public', 'CREATE')
-        """;
+        """.formatted(CORE_SCHEMA, CORE_SCHEMA);
 
-    try (Connection connection = DriverManager.getConnection(
-        url, appUser, appPassword
-    );
+    try (Connection connection = openAppConnection();
          Statement statement = connection.createStatement();
          ResultSet resultSet = statement.executeQuery(sql)) {
       assertTrue(resultSet.next());
-      assertTrue(resultSet.getBoolean(1), "Runtime role must have USAGE on dovaryn_core.");
-      assertFalse(resultSet.getBoolean(2), "Runtime role must not have CREATE on dovaryn_core.");
-      assertFalse(resultSet.getBoolean(3), "Runtime role must not have CREATE on public.");
+      assertTrue(
+          resultSet.getBoolean(1),
+          "Runtime role must have USAGE on " + CORE_SCHEMA + "."
+      );
+      assertFalse(
+          resultSet.getBoolean(2),
+          "Runtime role must not have CREATE on " + CORE_SCHEMA + "."
+      );
+      assertFalse(
+          resultSet.getBoolean(3),
+          "Runtime role must not have CREATE on public."
+      );
     }
   }
 
@@ -189,21 +189,15 @@ class LeastPrivilegeSmokeTests {
         SELECT
             EXISTS (
                 SELECT 1
-                FROM dovaryn_core.flyway_schema_history
+                FROM %s.flyway_schema_history
                 WHERE version = '35'
                   AND success
             ),
-            has_schema_privilege(
-                'dovaryn_migrator', 'dovaryn_core', 'CREATE'
-            ),
-            has_schema_privilege(
-                'dovaryn_migrator', 'public', 'CREATE'
-            )
-        """;
+            has_schema_privilege(current_user, '%s', 'CREATE'),
+            has_schema_privilege(current_user, 'public', 'CREATE')
+        """.formatted(CORE_SCHEMA, CORE_SCHEMA);
 
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
-    );
+    try (Connection connection = openMigratorConnection();
          Statement statement = connection.createStatement();
          ResultSet resultSet = statement.executeQuery(sql)) {
 
@@ -212,7 +206,7 @@ class LeastPrivilegeSmokeTests {
       assertTrue(resultSet.getBoolean(1), "V35 must be successfully applied.");
       assertTrue(
           resultSet.getBoolean(2),
-          "Migrator must retain CREATE on dovaryn_core."
+          "Migrator must retain CREATE on " + CORE_SCHEMA + "."
       );
       assertFalse(
           resultSet.getBoolean(3),
@@ -234,19 +228,19 @@ class LeastPrivilegeSmokeTests {
                 FALSE
             ),
             has_schema_privilege(
-                'dovaryn_migrator', 'dovaryn_admin', 'USAGE'
+                ?, 'dovaryn_admin', 'USAGE'
             ),
             NOT has_schema_privilege(
-                'dovaryn_migrator', 'dovaryn_admin', 'CREATE'
+                ?, 'dovaryn_admin', 'CREATE'
             ),
             NOT has_schema_privilege(
-                'dovaryn_api', 'dovaryn_admin', 'USAGE'
+                ?, 'dovaryn_admin', 'USAGE'
             ),
             has_function_privilege(
-                'dovaryn_migrator', p.oid, 'EXECUTE'
+                ?, p.oid, 'EXECUTE'
             ),
             NOT has_function_privilege(
-                'dovaryn_api', p.oid, 'EXECUTE'
+                ?, p.oid, 'EXECUTE'
             )
         FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -256,24 +250,28 @@ class LeastPrivilegeSmokeTests {
             )
         """;
 
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
-    );
-         Statement statement = connection.createStatement();
-         ResultSet resultSet = statement.executeQuery(sql)) {
+    try (Connection connection = openMigratorConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setString(1, credentials.migratorUsername());
+      statement.setString(2, credentials.migratorUsername());
+      statement.setString(3, credentials.appUsername());
+      statement.setString(4, credentials.migratorUsername());
+      statement.setString(5, credentials.appUsername());
 
-      assertTrue(resultSet.next(), "Administrative helper must exist.");
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next(), "Administrative helper must exist.");
 
-      assertTrue(resultSet.getBoolean(1), "Function owner must own its schema.");
-      assertTrue(resultSet.getBoolean(2), "Function must use SECURITY DEFINER.");
-      assertTrue(resultSet.getBoolean(3), "Function search_path must be fixed.");
-      assertTrue(resultSet.getBoolean(4), "Migrator must have schema USAGE.");
-      assertTrue(resultSet.getBoolean(5), "Migrator must not have schema CREATE.");
-      assertTrue(resultSet.getBoolean(6), "Runtime must not access the admin schema.");
-      assertTrue(resultSet.getBoolean(7), "Migrator must execute the helper.");
-      assertTrue(resultSet.getBoolean(8), "Runtime must not execute the helper.");
+        assertTrue(resultSet.getBoolean(1), "Function owner must own its schema.");
+        assertTrue(resultSet.getBoolean(2), "Function must use SECURITY DEFINER.");
+        assertTrue(resultSet.getBoolean(3), "Function search_path must be fixed.");
+        assertTrue(resultSet.getBoolean(4), "Migrator must have schema USAGE.");
+        assertTrue(resultSet.getBoolean(5), "Migrator must not have schema CREATE.");
+        assertTrue(resultSet.getBoolean(6), "Runtime must not access the admin schema.");
+        assertTrue(resultSet.getBoolean(7), "Migrator must execute the helper.");
+        assertTrue(resultSet.getBoolean(8), "Runtime must not execute the helper.");
 
-      assertFalse(resultSet.next(), "Only one administrative helper is expected.");
+        assertFalse(resultSet.next(), "Only one administrative helper is expected.");
+      }
     }
   }
 
@@ -281,23 +279,20 @@ class LeastPrivilegeSmokeTests {
   @DisplayName("Runtime can execute only the explicitly granted employee ID function")
   void shouldRestrictTriggerFunctionExecution() throws SQLException {
     List<String> triggerFunctions = List.of(
-        "dovaryn_core.audit_events_reject_change()",
-        "dovaryn_core.transactions_reject_change()",
-        "dovaryn_core.validate_user_identity_before_insert()",
-        "dovaryn_core.prevent_user_identity_update()"
+        CORE_SCHEMA + ".audit_events_reject_change()",
+        CORE_SCHEMA + ".transactions_reject_change()",
+        CORE_SCHEMA + ".validate_user_identity_before_insert()",
+        CORE_SCHEMA + ".prevent_user_identity_update()"
     );
 
     assertTrue(
-        appHasFunctionPrivilege(
-            "dovaryn_core.next_employee_id()",
-            "EXECUTE"
-        ),
+        appCanExecuteFunction(CORE_SCHEMA + ".next_employee_id()"),
         "Runtime role must be able to execute next_employee_id()."
     );
 
     for (String function : triggerFunctions) {
       assertFalse(
-          appHasFunctionPrivilege(function, "EXECUTE"),
+          appCanExecuteFunction(function),
           () -> "Runtime role must not directly execute trigger function: " + function
       );
     }
@@ -313,7 +308,7 @@ class LeastPrivilegeSmokeTests {
     assertDoesNotThrow(() -> executeAsMigrator(sql));
 
     assertFalse(
-        hasSchemaPrivilege(migratorUser, "public", "CREATE"),
+        migratorCanCreateInPublic(),
         "Repeated helper invocation must not reopen CREATE on public."
     );
   }
@@ -322,7 +317,7 @@ class LeastPrivilegeSmokeTests {
   @DisplayName("Runtime role can lock the base account table with FOR UPDATE")
   void shouldLockAccountBaseTable() {
     assertDoesNotThrow(() -> executeAsApp(
-        "SELECT id FROM dovaryn_core.accounts FOR UPDATE"
+        "SELECT id FROM " + CORE_SCHEMA + ".accounts FOR UPDATE"
     ));
   }
 
@@ -406,16 +401,16 @@ class LeastPrivilegeSmokeTests {
   @DisplayName("Runtime role has INSERT privileges on required tables and user columns")
   void shouldHaveRequiredInsertPrivileges() throws SQLException {
     List<String> insertableTables = List.of(
-        "dovaryn_core.accounts",
-        "dovaryn_core.addresses",
-        "dovaryn_core.audit_events",
-        "dovaryn_core.audit_event_query_snapshots",
-        "dovaryn_core.audit_event_query_snapshot_items",
-        "dovaryn_core.checking_accounts",
-        "dovaryn_core.clients",
-        "dovaryn_core.savings_accounts",
-        "dovaryn_core.transactions",
-        "dovaryn_core.transaction_idempotency_requests"
+        CORE_SCHEMA + ".accounts",
+        CORE_SCHEMA + ".addresses",
+        CORE_SCHEMA + ".audit_events",
+        CORE_SCHEMA + ".audit_event_query_snapshots",
+        CORE_SCHEMA + ".audit_event_query_snapshot_items",
+        CORE_SCHEMA + ".checking_accounts",
+        CORE_SCHEMA + ".clients",
+        CORE_SCHEMA + ".savings_accounts",
+        CORE_SCHEMA + ".transactions",
+        CORE_SCHEMA + ".transaction_idempotency_requests"
     );
 
     for (String table : insertableTables) {
@@ -441,36 +436,24 @@ class LeastPrivilegeSmokeTests {
 
     for (String column : insertableUserColumns) {
       assertTrue(
-          appHasColumnPrivilege(
-              "dovaryn_core.users",
-              column,
-              "INSERT"
-          ),
-          () -> "Expected INSERT privilege on dovaryn_core.users." + column
+          appHasUserColumnPrivilege(column, "INSERT"),
+          () -> "Expected INSERT privilege on " + CORE_SCHEMA + ".users." + column
       );
     }
 
     assertFalse(
-        appHasTablePrivilege("dovaryn_core.users", "INSERT"),
+        appHasTablePrivilege(CORE_SCHEMA + ".users", "INSERT"),
         "The runtime role must not have table-level INSERT on users."
     );
 
     assertFalse(
-        appHasColumnPrivilege(
-            "dovaryn_core.users",
-            "user_type",
-            "INSERT"
-        ),
+        appHasUserColumnPrivilege("user_type", "INSERT"),
         "The runtime role must not be allowed to insert user_type."
     );
 
     // full_name is insert-only after the legacy backfill.
     assertFalse(
-        appHasColumnPrivilege(
-            "dovaryn_core.users",
-            "full_name",
-            "UPDATE"
-        ),
+        appHasUserColumnPrivilege("full_name", "UPDATE"),
         "The runtime role must not be allowed to update full_name."
     );
 
@@ -478,7 +461,7 @@ class LeastPrivilegeSmokeTests {
     for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
       assertFalse(
           appHasSequencePrivilege(
-              "dovaryn_core.employee_id_seq",
+              CORE_SCHEMA + ".employee_id_seq",
               privilege
           ),
           () -> "The runtime role must not have "
@@ -600,23 +583,17 @@ class LeastPrivilegeSmokeTests {
   @Test
   @DisplayName("Privileges are reapplied after being tampered with")
   void shouldReapplyPrivilegesOnNextMigrate() throws SQLException {
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
-    );
+    try (Connection connection = openMigratorConnection();
          Statement statement = connection.createStatement()) {
-      statement.execute(
-          "GRANT DELETE ON TABLE dovaryn_core.transactions TO "
-              + appUser
-      );
-
-      statement.execute(
-          "GRANT EXECUTE ON FUNCTION dovaryn_core.audit_events_reject_change() TO "
-              + appUser
-      );
+      grantTamperedRuntimePrivileges(statement, credentials.appUsername());
     }
 
     Flyway.configure()
-        .dataSource(url, migratorUser, migratorPassword)
+        .dataSource(
+            credentials.databaseUrl(),
+            credentials.migratorUsername(),
+            credentials.migratorPassword()
+        )
         .defaultSchema(CORE_SCHEMA)
         .locations("filesystem:database/migration")
         .callbackLocations(
@@ -628,21 +605,20 @@ class LeastPrivilegeSmokeTests {
 
     SQLException exception = assertThrows(
         SQLException.class,
-        () -> executeAsApp("DELETE FROM dovaryn_core.transactions WHERE false")
+        () -> executeAsApp(
+            "DELETE FROM " + CORE_SCHEMA + ".transactions WHERE false"
+        )
     );
 
     assertEquals(PERMISSION_DENIED, exception.getSQLState());
 
     assertFalse(
-        appHasFunctionPrivilege(
-            "dovaryn_core.audit_events_reject_change()",
-            "EXECUTE"
-        ),
+        appCanExecuteFunction(CORE_SCHEMA + ".audit_events_reject_change()"),
         "The callback must revoke unexpected EXECUTE privileges on trigger functions."
     );
 
     assertFalse(
-        hasSchemaPrivilege(migratorUser, "public", "CREATE"),
+        migratorCanCreateInPublic(),
         "The callback must keep public closed after subsequent migrations."
     );
   }
@@ -650,41 +626,39 @@ class LeastPrivilegeSmokeTests {
   @Test
   @DisplayName("Objects created later are closed to the runtime role until granted")
   void shouldNotGrantPrivilegesOnObjectsCreatedLater() throws SQLException {
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
-    );
+    try (Connection connection = openMigratorConnection();
          Statement statement = connection.createStatement()) {
 
       statement.execute(
-          "DROP TABLE IF EXISTS dovaryn_core.privilege_default_probe"
+          "DROP TABLE IF EXISTS " + CORE_SCHEMA + ".privilege_default_probe"
       );
       statement.execute(
-          "DROP SEQUENCE IF EXISTS dovaryn_core.privilege_default_probe_seq"
+          "DROP SEQUENCE IF EXISTS " + CORE_SCHEMA + ".privilege_default_probe_seq"
       );
       statement.execute(
-          "DROP FUNCTION IF EXISTS dovaryn_core.privilege_default_probe()"
+          "DROP FUNCTION IF EXISTS " + CORE_SCHEMA + ".privilege_default_probe()"
       );
 
       statement.execute(
-          "CREATE TABLE dovaryn_core.privilege_default_probe (id integer)"
+          "CREATE TABLE " + CORE_SCHEMA + ".privilege_default_probe (id integer)"
       );
       statement.execute(
-          "CREATE SEQUENCE dovaryn_core.privilege_default_probe_seq"
+          "CREATE SEQUENCE " + CORE_SCHEMA + ".privilege_default_probe_seq"
       );
       statement.execute(
           """
-          CREATE FUNCTION dovaryn_core.privilege_default_probe()
+          CREATE FUNCTION %s.privilege_default_probe()
           RETURNS integer
           LANGUAGE sql
           AS 'SELECT 1'
-          """
+          """.formatted(CORE_SCHEMA)
       );
 
       try {
         for (String privilege : List.of("SELECT", "INSERT", "UPDATE", "DELETE")) {
           assertFalse(
               appHasTablePrivilege(
-                  "dovaryn_core.privilege_default_probe",
+                  CORE_SCHEMA + ".privilege_default_probe",
                   privilege
               ),
               () -> "A new table must not default to " + privilege
@@ -694,7 +668,7 @@ class LeastPrivilegeSmokeTests {
         for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
           assertFalse(
               appHasSequencePrivilege(
-                  "dovaryn_core.privilege_default_probe_seq",
+                  CORE_SCHEMA + ".privilege_default_probe_seq",
                   privilege
               ),
               () -> "A new sequence must not default to " + privilege
@@ -702,17 +676,14 @@ class LeastPrivilegeSmokeTests {
         }
 
         assertFalse(
-            appHasFunctionPrivilege(
-                "dovaryn_core.privilege_default_probe()",
-                "EXECUTE"
-            ),
+            appCanExecuteFunction(CORE_SCHEMA + ".privilege_default_probe()"),
             "A new function must not grant EXECUTE to the runtime role."
         );
 
         SQLException exception = assertThrows(
             SQLException.class,
             () -> executeAsApp(
-                "SELECT dovaryn_core.privilege_default_probe()"
+                "SELECT " + CORE_SCHEMA + ".privilege_default_probe()"
             ),
             "Runtime role must not execute a newly created function."
         );
@@ -724,13 +695,13 @@ class LeastPrivilegeSmokeTests {
         );
       } finally {
         statement.execute(
-            "DROP TABLE IF EXISTS dovaryn_core.privilege_default_probe"
+            "DROP TABLE IF EXISTS " + CORE_SCHEMA + ".privilege_default_probe"
         );
         statement.execute(
-            "DROP SEQUENCE IF EXISTS dovaryn_core.privilege_default_probe_seq"
+            "DROP SEQUENCE IF EXISTS " + CORE_SCHEMA + ".privilege_default_probe_seq"
         );
         statement.execute(
-            "DROP FUNCTION IF EXISTS dovaryn_core.privilege_default_probe()"
+            "DROP FUNCTION IF EXISTS " + CORE_SCHEMA + ".privilege_default_probe()"
         );
       }
     }
@@ -743,16 +714,14 @@ class LeastPrivilegeSmokeTests {
         """
         SELECT tgname
         FROM pg_trigger
-        WHERE tgrelid = 'dovaryn_core.transactions'::regclass
+        WHERE tgrelid = '%s.transactions'::regclass
           AND NOT tgisinternal
           AND tgenabled = 'O'
-        """;
+        """.formatted(CORE_SCHEMA);
 
     List<String> enabled = new ArrayList<>();
 
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
-    );
+    try (Connection connection = openMigratorConnection();
          Statement statement = connection.createStatement();
          ResultSet resultSet = statement.executeQuery(sql)) {
 
@@ -770,38 +739,94 @@ class LeastPrivilegeSmokeTests {
     );
   }
 
-  private static boolean hasSchemaPrivilege(
-      String role,
-      String schema,
-      String privilege
-  ) throws SQLException {
-    String sql =
-        """
-        SELECT has_schema_privilege(?, ?, ?)
-        """;
-
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
+  private static Connection openMigratorConnection() throws SQLException {
+    return DriverManager.getConnection(
+        credentials.databaseUrl(),
+        credentials.migratorUsername(),
+        credentials.migratorPassword()
     );
-         PreparedStatement statement = connection.prepareStatement(sql)) {
+  }
 
-      statement.setString(1, role);
-      statement.setString(2, schema);
-      statement.setString(3, privilege);
+  private static Connection openAppConnection() throws SQLException {
+    return DriverManager.getConnection(
+        credentials.databaseUrl(),
+        credentials.appUsername(),
+        credentials.appPassword()
+    );
+  }
+
+  private static String relationNameOrNull(
+      Connection connection,
+      String qualifiedName
+  ) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement(
+        "SELECT to_regclass(?)::text"
+    )) {
+      statement.setString(1, qualifiedName);
 
       try (ResultSet resultSet = statement.executeQuery()) {
         assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
+        return resultSet.getString(1);
       }
     }
   }
 
-  private static void executeAsMigrator(String sql) throws SQLException {
-    try (Connection connection = DriverManager.getConnection(
-        url, migratorUser, migratorPassword
+  private static String functionNameOrNull(
+      Connection connection,
+      String qualifiedName
+  ) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement(
+        "SELECT to_regprocedure(?)::text"
+    )) {
+      statement.setString(1, qualifiedName);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next());
+        return resultSet.getString(1);
+      }
+    }
+  }
+
+  /**
+   * Executes the privilege-tampering statements against the configured role.
+   *
+   * <p>The role name is treated as a PostgreSQL identifier and escaped by
+   * {@link #quoteIdentifier(String)} before it is interpolated into the SQL.
+   */
+  private static void grantTamperedRuntimePrivileges(
+      Statement statement,
+      String appUsername
+  ) throws SQLException {
+
+    String quotedAppUser = quoteIdentifier(appUsername);
+
+    statement.execute(
+        "GRANT DELETE ON TABLE " + CORE_SCHEMA + ".transactions TO "
+            + quotedAppUser
     );
-         Statement statement = connection.createStatement()) {
-      statement.execute(sql);
+
+    statement.execute(
+        "GRANT EXECUTE ON FUNCTION " + CORE_SCHEMA
+            + ".audit_events_reject_change() TO " + quotedAppUser
+    );
+  }
+
+  private static String quoteIdentifier(String identifier) {
+    return "\"" + identifier.replace("\"", "\"\"") + "\"";
+  }
+
+  private static boolean migratorCanCreateInPublic() throws SQLException {
+    String sql =
+        """
+        SELECT has_schema_privilege(current_user, 'public', 'CREATE')
+        """;
+
+    try (Connection connection = openMigratorConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+
+      assertTrue(resultSet.next());
+      return resultSet.getBoolean(1);
     }
   }
 
@@ -814,15 +839,13 @@ class LeastPrivilegeSmokeTests {
         SELECT has_sequence_privilege(current_user, ?, ?)
         """;
 
-    try (Connection connection = DriverManager.getConnection(
-        url, appUser, appPassword
-    );
+    try (Connection connection = openAppConnection();
          PreparedStatement statement = connection.prepareStatement(sql)) {
 
       statement.setString(1, sequence);
       statement.setString(2, privilege);
 
-      try (var resultSet = statement.executeQuery()) {
+      try (ResultSet resultSet = statement.executeQuery()) {
         assertTrue(resultSet.next());
         return resultSet.getBoolean(1);
       }
@@ -838,62 +861,10 @@ class LeastPrivilegeSmokeTests {
         SELECT has_table_privilege(current_user, ?, ?)
         """;
 
-    try (Connection connection = DriverManager.getConnection(
-        url, appUser, appPassword
-    );
+    try (Connection connection = openAppConnection();
          PreparedStatement statement = connection.prepareStatement(sql)) {
 
       statement.setString(1, table);
-      statement.setString(2, privilege);
-
-      try (var resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
-      }
-    }
-  }
-
-  private static boolean appHasColumnPrivilege(
-      String table,
-      String column,
-      String privilege
-  ) throws SQLException {
-    String sql =
-        """
-        SELECT has_column_privilege(current_user, ?, ?, ?)
-        """;
-
-    try (Connection connection = DriverManager.getConnection(
-        url, appUser, appPassword
-    );
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-
-      statement.setString(1, table);
-      statement.setString(2, column);
-      statement.setString(3, privilege);
-
-      try (var resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
-      }
-    }
-  }
-
-  private static boolean appHasFunctionPrivilege(
-      String function,
-      String privilege
-  ) throws SQLException {
-    String sql =
-        """
-        SELECT has_function_privilege(current_user, ?, ?)
-        """;
-
-    try (Connection connection = DriverManager.getConnection(
-        url, appUser, appPassword
-    );
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-
-      statement.setString(1, function);
       statement.setString(2, privilege);
 
       try (ResultSet resultSet = statement.executeQuery()) {
@@ -903,10 +874,66 @@ class LeastPrivilegeSmokeTests {
     }
   }
 
+  private static boolean appHasUserColumnPrivilege(
+      String column,
+      String privilege
+  ) throws SQLException {
+    String sql =
+        """
+        SELECT has_column_privilege(current_user, ?, ?, ?)
+        """;
+
+    try (Connection connection = openAppConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+
+      statement.setString(1, CORE_SCHEMA + ".users");
+      statement.setString(2, column);
+      statement.setString(3, privilege);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next());
+        return resultSet.getBoolean(1);
+      }
+    }
+  }
+
+  private static boolean appCanExecuteFunction(String function)
+      throws SQLException {
+
+    String sql =
+        """
+        SELECT has_function_privilege(current_user, ?, 'EXECUTE')
+        """;
+
+    try (Connection connection = openAppConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+
+      statement.setString(1, function);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next());
+        return resultSet.getBoolean(1);
+      }
+    }
+  }
+
+  /**
+   * Executes SQL probes declared as constants inside this test class.
+   * No SQL is accepted from environment variables or external requests.
+   */
+  private static void executeAsMigrator(String sql) throws SQLException {
+    try (Connection connection = openMigratorConnection();
+         Statement statement = connection.createStatement()) {
+      statement.execute(sql);
+    }
+  }
+
+  /**
+   * Executes SQL probes declared as constants inside this test class.
+   * No SQL is accepted from environment variables or external requests.
+   */
   private static void executeAsApp(String sql) throws SQLException {
-    try (Connection connection = DriverManager.getConnection(
-        url, appUser, appPassword
-    );
+    try (Connection connection = openAppConnection();
          Statement statement = connection.createStatement()) {
       statement.execute(sql);
     }
@@ -948,9 +975,52 @@ class LeastPrivilegeSmokeTests {
       }
 
       @Override
-      public String getCallbackName() {
+      public @NonNull String getCallbackName() {
         return "TimezoneVerification";
       }
     };
+  }
+
+  private record TestCredentials(
+      String databaseUrl,
+      String migratorUsername,
+      String migratorPassword,
+      String appUsername,
+      String appPassword
+  ) {
+
+    static TestCredentials fromEnvironment() {
+      String url = System.getenv("PRIVILEGE_TEST_DB_URL");
+      String migratorUsername = System.getenv("PRIVILEGE_TEST_MIGRATOR_USER");
+      String migratorPassword = System.getenv("PRIVILEGE_TEST_MIGRATOR_PASSWORD");
+      String appUsername = System.getenv("PRIVILEGE_TEST_APP_USER");
+      String appPassword = System.getenv("PRIVILEGE_TEST_APP_PASSWORD");
+
+      assumeTrue(
+          isPresent(url)
+              && isPresent(migratorUsername)
+              && isPresent(migratorPassword)
+              && isPresent(appUsername)
+              && isPresent(appPassword),
+          "PRIVILEGE_TEST_* environment variables are not set"
+      );
+
+      return new TestCredentials(
+          url,
+          migratorUsername,
+          migratorPassword,
+          appUsername,
+          appPassword
+      );
+    }
+
+    private static boolean isPresent(String value) {
+      return value != null && !value.isBlank();
+    }
+
+    @Override
+    public @NonNull String toString() {
+      return "TestCredentials[credentials=REDACTED]";
+    }
   }
 }

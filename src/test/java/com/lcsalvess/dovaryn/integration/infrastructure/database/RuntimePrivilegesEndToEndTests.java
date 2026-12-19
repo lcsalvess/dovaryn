@@ -91,6 +91,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DisplayName("Application flows under the restricted runtime role")
 class RuntimePrivilegesEndToEndTests {
 
+  private static final String CORE_SCHEMA = "dovaryn_core";
+  private static final String ADMIN_SCHEMA = "dovaryn_admin";
+
   private static final String PASSWORD = "OldPass123!";
   private static final String NEW_PASSWORD = "NewPass456!";
 
@@ -101,32 +104,32 @@ class RuntimePrivilegesEndToEndTests {
   static void runtimeRoleProperties(DynamicPropertyRegistry registry) {
     registry.add(
         "spring.datasource.url",
-        () -> System.getenv("PRIVILEGE_TEST_DB_URL")
+        () -> requiredEnv("PRIVILEGE_TEST_DB_URL")
     );
     registry.add(
         "spring.datasource.username",
-        () -> System.getenv("PRIVILEGE_TEST_APP_USER")
+        () -> requiredEnv("PRIVILEGE_TEST_APP_USER")
     );
     registry.add(
         "spring.datasource.password",
-        () -> System.getenv("PRIVILEGE_TEST_APP_PASSWORD")
+        () -> requiredEnv("PRIVILEGE_TEST_APP_PASSWORD")
     );
 
     registry.add(
         "spring.flyway.url",
-        () -> System.getenv("PRIVILEGE_TEST_DB_URL")
+        () -> requiredEnv("PRIVILEGE_TEST_DB_URL")
     );
     registry.add(
         "spring.flyway.default-schema",
-        () -> "dovaryn_core"
+        () -> CORE_SCHEMA
     );
     registry.add(
         "spring.flyway.user",
-        () -> System.getenv("PRIVILEGE_TEST_MIGRATOR_USER")
+        () -> requiredEnv("PRIVILEGE_TEST_MIGRATOR_USER")
     );
     registry.add(
         "spring.flyway.password",
-        () -> System.getenv("PRIVILEGE_TEST_MIGRATOR_PASSWORD")
+        () -> requiredEnv("PRIVILEGE_TEST_MIGRATOR_PASSWORD")
     );
     registry.add(
         "spring.flyway.locations",
@@ -140,12 +143,12 @@ class RuntimePrivilegesEndToEndTests {
 
     registry.add(
         "core.security.jwt.secret",
-        RuntimePrivilegesEndToEndTests::requiredJwtSecret
+        () -> requiredEnv("JWT_SECRET")
     );
     registry.add("bootstrap.admin.required", () -> "false");
     registry.add(
         "core.audit.pseudonymization.key",
-        () -> System.getenv("AUDIT_TEST_HMAC_KEY")
+        () -> requiredEnv("AUDIT_TEST_HMAC_KEY")
     );
   }
 
@@ -210,27 +213,30 @@ class RuntimePrivilegesEndToEndTests {
   @Test
   @DisplayName("Flyway callback keeps migration privileges finalized after application startup")
   void shouldKeepMigratorLegacyPrivilegesFinalizedAfterStartup() {
+    String migratorUser = requiredEnv("PRIVILEGE_TEST_MIGRATOR_USER");
+    String appUser = requiredEnv("PRIVILEGE_TEST_APP_USER");
+
     boolean migratorCanCreateCore = hasSchemaPrivilege(
-        "dovaryn_migrator",
-        "dovaryn_core",
+        migratorUser,
+        CORE_SCHEMA,
         "CREATE"
     );
 
     boolean migratorCanCreatePublic = hasSchemaPrivilege(
-        "dovaryn_migrator",
+        migratorUser,
         "public",
         "CREATE"
     );
 
     boolean runtimeCanAccessAdminSchema = hasSchemaPrivilege(
-        "dovaryn_api",
-        "dovaryn_admin",
+        appUser,
+        ADMIN_SCHEMA,
         "USAGE"
     );
 
     assertTrue(
         migratorCanCreateCore,
-        "Migrator must retain CREATE on dovaryn_core."
+        "Migrator must retain CREATE on " + CORE_SCHEMA + "."
     );
 
     assertFalse(
@@ -240,7 +246,7 @@ class RuntimePrivilegesEndToEndTests {
 
     assertFalse(
         runtimeCanAccessAdminSchema,
-        "Runtime role must not access dovaryn_admin."
+        "Runtime role must not access " + ADMIN_SCHEMA + "."
     );
   }
 
@@ -323,17 +329,20 @@ class RuntimePrivilegesEndToEndTests {
     Integer yields = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
-        FROM transactions
+        FROM %s.transactions
         WHERE account_id = ?
           AND transaction_type = 'YIELD'
           AND yield_date = ?
-        """,
+        """.formatted(CORE_SCHEMA),
         Integer.class,
         savings.getId(),
         referenceDate
     );
 
-    assertEquals(1, yields);
+    assertEquals(
+        1,
+        Objects.requireNonNull(yields, "Transaction yield count returned NULL.")
+    );
 
     Account reloaded = accountRepository.findById(savings.getId())
         .orElseThrow();
@@ -560,20 +569,24 @@ class RuntimePrivilegesEndToEndTests {
 
   private int countTransactions(Account account) {
     Integer total = jdbcTemplate.queryForObject(
-        "SELECT count(*) FROM transactions WHERE account_id = ?",
+        "SELECT count(*) FROM %s.transactions WHERE account_id = ?"
+            .formatted(CORE_SCHEMA),
         Integer.class,
         account.getId()
     );
 
-    return total == null ? 0 : total;
+    return Objects.requireNonNull(
+        total,
+        "Transaction count returned NULL for account " + account.getId()
+    );
   }
 
-  private static String requiredJwtSecret() {
-    String value = System.getenv("JWT_SECRET");
+  private static String requiredEnv(String name) {
+    String value = System.getenv(name);
 
     if (value == null || value.isBlank()) {
       throw new IllegalStateException(
-          "Required environment variable is missing: JWT_SECRET"
+          "Required environment variable is missing: " + name
       );
     }
 
