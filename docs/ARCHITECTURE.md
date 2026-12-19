@@ -38,8 +38,9 @@ src/main/java/com/lcsalvess/dovaryn
 ├── repository/             # Persistence repositories and query support
 │   ├── audit/              # Audit event and audit snapshot repositories
 │   ├── idempotency/        # Transaction idempotency persistence
-│   ├── projection/         # Read-only query projections
-│   └── specification/      # Dynamic query specifications and filters
+│   ├── specification/      # Dynamic query specifications and filters
+│   └── transaction/
+│       └── reconciliation/ # Balance reconciliation repository and projections
 ├── serialization/          # Custom JSON serialization
 ├── service/                # Application services and business logic
 │   ├── account/            # Account operations and locking

@@ -2,8 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
@@ -17,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Transaction history, public transaction identifiers, and transfer traceability.
 - Financial transaction idempotency using the `Idempotency-Key` header.
 - Automatic compounded daily savings yield with recovery of missed processing days.
-- Read-only account balance reconciliation.
+- Read-only account balance reconciliation that compares current account balances with the latest transaction `balance_after` snapshots and validates historical balance chains within a consistent PostgreSQL `REPEATABLE_READ` snapshot.
 - Postal code lookup through ViaCEP with BrasilAPI as a fallback provider.
 - Append-only audit trail for business operations, authentication events, and relevant HTTP requests.
 - Snapshot-based pagination for consistent audit queries.

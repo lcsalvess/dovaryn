@@ -27,6 +27,7 @@ import com.lcsalvess.dovaryn.repository.ClientRepository;
 import com.lcsalvess.dovaryn.repository.TransactionRepository;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.repository.specification.TransactionSpecifications;
+import com.lcsalvess.dovaryn.repository.transaction.reconciliation.BalanceReconciliationRepository;
 import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
 import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
@@ -85,6 +86,9 @@ class TransactionConcurrencyTests {
 
   @Autowired
   private TransactionRepository transactionRepository;
+
+  @Autowired
+  private BalanceReconciliationRepository balanceReconciliationRepository;
 
   @Autowired
   private LedgerTestCleaner ledgerTestCleaner;
@@ -835,7 +839,7 @@ class TransactionConcurrencyTests {
           "A consistent ledger must not produce mismatches."
       );
       assertTrue(
-          transactionRepository.findBalanceChainBreaks().isEmpty(),
+          balanceReconciliationRepository.findBalanceChainBreaks().isEmpty(),
           "A consistent ledger must not contain balance chain breaks."
       );
     }
@@ -886,7 +890,7 @@ class TransactionConcurrencyTests {
       assertBalance("80.00", account);
 
       assertTrue(
-          transactionRepository.findBalanceMismatches().isEmpty(),
+          balanceReconciliationRepository.findBalanceMismatches().isEmpty(),
           "The current balance must still match the last transaction snapshot."
       );
 
@@ -926,11 +930,11 @@ class TransactionConcurrencyTests {
       assertBalance("70.00", account);
 
       assertTrue(
-          transactionRepository.findBalanceMismatches().isEmpty(),
+          balanceReconciliationRepository.findBalanceMismatches().isEmpty(),
           "The current balance must still match the last snapshot."
       );
 
-      var firstBreak = transactionRepository.findBalanceChainBreaks()
+      var firstBreak = balanceReconciliationRepository.findBalanceChainBreaks()
           .stream()
           .filter(chainBreak ->
               chainBreak.getAccountId().equals(account.getId()))

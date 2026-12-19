@@ -2,12 +2,9 @@ package com.lcsalvess.dovaryn.repository;
 
 import com.lcsalvess.dovaryn.entity.transaction.Transaction;
 import com.lcsalvess.dovaryn.entity.transaction.TransactionType;
-import com.lcsalvess.dovaryn.repository.projection.BalanceChainBreak;
-import com.lcsalvess.dovaryn.repository.projection.BalanceMismatch;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -16,7 +13,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 /**
- * Provides transaction persistence operations, balance calculations, and ledger integrity checks.
+ * Provides transaction persistence operations and balance calculations.
  */
 public interface TransactionRepository extends
     JpaRepository<Transaction, Long>,
@@ -44,7 +41,7 @@ public interface TransactionRepository extends
    * Retrieves a transaction by its public code and associated account.
    *
    * @param transactionCode public identifier of the transaction
-   * @param accountId identifier of the account
+   * @param accountId       identifier of the account
    * @return the matching transaction, if found
    */
   Optional<Transaction> findByTransactionCodeAndAccountId(
@@ -57,7 +54,7 @@ public interface TransactionRepository extends
    * for the given yield date.
    *
    * @param accountId identifier of the account
-   * @param type transaction type to check
+   * @param type      transaction type to check
    * @param yieldDate reference date of the yield
    * @return {@code true} if a matching transaction exists
    */
@@ -70,9 +67,9 @@ public interface TransactionRepository extends
   /**
    * Calculates an account's opening balance for a given day using its transaction history.
    *
-   * @param accountId identifier of the account
+   * @param accountId     identifier of the account
    * @param referenceDate date whose opening balance is being calculated
-   * @param dayStart starting instant of the reference date
+   * @param dayStart      starting instant of the reference date
    * @return calculated opening balance
    */
   @Query(
@@ -140,17 +137,19 @@ public interface TransactionRepository extends
    *
    * <p>Must be called while the account row is locked.
    *
-   * @param accountId identifier of the account
+   * @param accountId     identifier of the account
    * @param referenceDate date whose opening balance is being retrieved
-   * @param dayStart starting instant of the reference date
+   * @param dayStart      starting instant of the reference date
    * @return the opening balance snapshot, if a valid snapshot exists
    */
   @Query(
       value =
           """
-          SELECT c.balance_after
+          SELECT candidate.candidate_balance_after
           FROM (
-              SELECT t.id, t.balance_after
+              SELECT
+                  t.id AS candidate_transaction_id,
+                  t.balance_after AS candidate_balance_after
               FROM transactions t
               WHERE t.account_id = :accountId
                 AND (
@@ -162,12 +161,12 @@ public interface TransactionRepository extends
                 )
               ORDER BY t.id DESC
               LIMIT 1
-          ) c
+          ) candidate
           WHERE NOT EXISTS (
               SELECT 1
               FROM transactions o
               WHERE o.account_id = :accountId
-                AND o.id < c.id
+                AND o.id < candidate.candidate_transaction_id
                 AND (
                     (o.transaction_type = 'YIELD'
                         AND o.yield_date >= :referenceDate)
@@ -184,78 +183,4 @@ public interface TransactionRepository extends
       @Param("referenceDate") LocalDate referenceDate,
       @Param("dayStart") Instant dayStart
   );
-
-  /**
-   * Identifies accounts whose current balance differs from the balance recorded
-   * after their latest transaction, or from zero when no transaction exists.
-   *
-   * <p>Since this is a single SQL statement, it evaluates accounts and transactions
-   * using a consistent database snapshot.
-   *
-   * @return projections containing the identifiers of accounts with inconsistent balances
-   */
-  @Query(
-      value =
-          """
-          SELECT a.id AS "accountId"
-          FROM accounts a
-          WHERE a.balance <> COALESCE(
-              (
-                  SELECT t.balance_after
-                  FROM transactions t
-                  WHERE t.account_id = a.id
-                  ORDER BY t.id DESC
-                  LIMIT 1
-              ),
-              0
-          )
-          ORDER BY a.id
-          """,
-      nativeQuery = true
-  )
-  List<BalanceMismatch> findBalanceMismatches();
-
-  /**
-   * Identifies the first break in each account's historical balance chain.
-   *
-   * <p>The first transaction is validated against the initial zero balance.
-   * Subsequent transactions are validated against the previous transaction's balance.
-   *
-   * @return the first inconsistent transaction for each affected account
-   */
-  @Query(
-      value =
-          """
-          WITH transaction_chain AS (
-              SELECT
-                  t.account_id,
-                  t.id,
-                  t.balance_after,
-                  t.amount,
-                  t.transaction_type,
-                  LAG(t.balance_after, 1, CAST(0 AS numeric)) OVER (
-                      PARTITION BY t.account_id
-                      ORDER BY t.id
-                  ) AS previous_balance
-              FROM transactions t
-          )
-          SELECT
-              account_id AS "accountId",
-              MIN(id) AS "transactionId"
-          FROM transaction_chain
-          WHERE balance_after <> previous_balance
-              + CASE
-                  WHEN transaction_type IN (
-                      'DEPOSIT',
-                      'TRANSFER_RECEIVED',
-                      'YIELD'
-                  ) THEN amount
-                  ELSE -amount
-              END
-          GROUP BY account_id
-          ORDER BY account_id
-          """,
-      nativeQuery = true
-  )
-  List<BalanceChainBreak> findBalanceChainBreaks();
 }
