@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.repository.projection;
+package com.lcsalvess.dovaryn.repository.transaction.reconciliation;
 
 /**
  * Projection containing the account and transaction identifiers

@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.repository.projection;
+package com.lcsalvess.dovaryn.repository.transaction.reconciliation;
 
 /**
  * Represents an account whose balance does not match the {@code balance_after}

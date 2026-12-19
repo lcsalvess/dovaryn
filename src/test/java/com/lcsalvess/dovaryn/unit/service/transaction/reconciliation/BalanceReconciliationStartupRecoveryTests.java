@@ -49,7 +49,8 @@ class BalanceReconciliationStartupRecoveryTests {
     ) {
       @Override
       protected boolean waitBeforeRetry(long delayMillis) {
-        return true;
+        // Execute the real wait method without introducing test delays.
+        return super.waitBeforeRetry(0L);
       }
     };
 
@@ -116,6 +117,59 @@ class BalanceReconciliationStartupRecoveryTests {
       startupRecovery.onApplicationReady();
 
       verify(balanceReconciliationJob, times(3)).reconcile();
+    }
+
+    @Test
+    void shouldStopRetryingWhenThreadIsInterrupted() {
+      startupRecovery = new BalanceReconciliationStartupRecovery(
+          balanceReconciliationJob,
+          new SyncTaskExecutor()
+      );
+
+      when(balanceReconciliationJob.reconcile())
+          .thenThrow(new IllegalStateException(SENSITIVE_EXCEPTION_MESSAGE));
+
+      // Force Thread.sleep() to throw InterruptedException immediately.
+      Thread.currentThread().interrupt();
+
+      try {
+        startupRecovery.onApplicationReady();
+
+        assertTrue(
+            Thread.currentThread().isInterrupted(),
+            "The interrupted status must be restored."
+        );
+
+        verify(balanceReconciliationJob, times(1)).reconcile();
+
+        List<ILoggingEvent> warnings =
+            BalanceReconciliationStartupRecoveryTests.this.eventsAt(Level.WARN);
+
+        assertEquals(
+            2,
+            warnings.size(),
+            "The failed attempt and interrupted retry should generate warnings."
+        );
+
+        BalanceReconciliationStartupRecoveryTests.this.assertSanitizedLog(
+            warnings.getFirst()
+        );
+
+        assertEquals(
+            "Startup balance reconciliation retries were interrupted.",
+            warnings.get(1).getFormattedMessage()
+        );
+
+        assertNull(
+            warnings.get(1).getThrowableProxy(),
+            "The interruption warning must not contain a stack trace."
+        );
+      } finally {
+        assertTrue(
+            Thread.interrupted(),
+            "The interrupt status should be cleared after the test."
+        );
+      }
     }
   }
 
