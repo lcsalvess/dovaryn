@@ -59,7 +59,7 @@
 
         <!-- Application libraries -->
         <jjwt.version>0.13.0</jjwt.version>
-        <springdoc-openapi.version>3.2.1</springdoc-openapi.version>
+        <springdoc-openapi.version>3.3.0</springdoc-openapi.version>
         <postgresql.version>42.7.15</postgresql.version>
         <checkerframework.version>4.5.0</checkerframework.version>
         <flyway.version>13.14.0</flyway.version>

@@ -41,11 +41,11 @@
     <suppress until="2027-02-01Z">
         <notes><![CDATA[
             Temporary, narrowly scoped suppression for CVE-2026-144292
-            detected in DOMPurify 3.4.17 embedded in Swagger UI 5.35.1.
+            detected in DOMPurify 3.4.17 embedded in Swagger UI 5.36.0.
 
             Dependency-Check identifies the vulnerable JavaScript
             component as pkg:javascript/DOMPurify@3.4.17 inside
-            swagger-ui-5.35.1.jar, in both swagger-ui-bundle.js and
+            swagger-ui-5.36.0.jar, in both swagger-ui-bundle.js and
             swagger-ui-es-bundle.js. This rule uses the containing
             archive path to target only this embedded dependency.
 
@@ -60,7 +60,7 @@
 
             This is a temporary Dependency-Check reporting exception,
             not a vulnerability fix. It is limited to the DOMPurify
-            finding inside swagger-ui-5.35.1.jar.
+            finding inside swagger-ui-5.36.0.jar.
 
             References:
             https://nvd.nist.gov/vuln/detail/CVE-2026-144292
@@ -72,18 +72,18 @@
             that Dependency-Check no longer reports the finding
             without suppression.
         ]]></notes>
-        <filePath regex="true">.*swagger-ui-5\.35\.1\.jar.*</filePath>
+        <filePath regex="true">.*swagger-ui-5\.36\.0\.jar.*</filePath>
         <cve>CVE-2026-144292</cve>
     </suppress>
 
     <suppress until="2027-02-01Z">
         <notes><![CDATA[
             Temporary, narrowly scoped suppression for CVE-2026-140391
-            detected in DOMPurify 3.4.17 embedded in Swagger UI 5.35.1.
+            detected in DOMPurify 3.4.17 embedded in Swagger UI 5.36.0.
 
             Dependency-Check identifies the vulnerable JavaScript
             component as pkg:javascript/DOMPurify@3.4.17 inside
-            swagger-ui-5.35.1.jar, in both swagger-ui-bundle.js and
+            swagger-ui-5.36.0.jar, in both swagger-ui-bundle.js and
             swagger-ui-es-bundle.js. This rule uses the containing
             archive path to target only this embedded dependency.
 
@@ -97,7 +97,7 @@
 
             This is a temporary Dependency-Check reporting exception,
             not a vulnerability fix. It is limited to the DOMPurify
-            finding inside swagger-ui-5.35.1.jar.
+            finding inside swagger-ui-5.36.0.jar.
 
             References:
             https://github.com/advisories/GHSA-qm7q-q8h9-jg8q
@@ -108,7 +108,7 @@
             that Dependency-Check no longer reports the finding
             without suppression.
         ]]></notes>
-        <filePath regex="true">.*swagger-ui-5\.35\.1\.jar.*</filePath>
+        <filePath regex="true">.*swagger-ui-5\.36\.0\.jar.*</filePath>
         <cve>CVE-2026-140391</cve>
     </suppress>
 
