@@ -123,7 +123,7 @@ The runtime role must never own application objects or receive schema creation p
 
 The `public` schema remains in the database to preserve compatibility with the historical migration sequence. Migration V35 moves the application objects into `dovaryn_core`. After V35 succeeds, the migration callback uses the restricted administrative helper to revoke the migration role's temporary `CREATE` privilege on `public`.
 
-The `afterMigrate` callback first validates ownership of the `dovaryn_core` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. Trigger functions are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
+The `afterMigrate` callback first validates ownership of the `dovaryn_core` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. The callback explicitly grants `EXECUTE` on `dovaryn_core.trim_java(TEXT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. This function is required for the runtime database constraints that enforce reserved-identity normalization. Trigger functions, including `protect_system_migration_identity()`, are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
 
 The regular test profile does not execute the production/local privilege callback. Test database permissions are managed independently through `dovaryn_tester`; the dedicated least-privilege tests load the callback explicitly.
 
@@ -274,7 +274,7 @@ export FLYWAY_USER=dovaryn_migrator
 
 For production, set `FLYWAY_URL` to the production JDBC URL and supply the production migration password through the deployment secret configuration. Keep migration credentials separate from the API runtime credentials.
 
-Flyway applies V35, which moves the application objects into `dovaryn_core`. During the migration operation, the configured `afterMigrate` callback applies the runtime privileges and removes the temporary `CREATE` privilege on `public`.
+Flyway applies V35, which moves the application objects into `dovaryn_core`, followed by subsequent pending migrations, including V36, which hardens the `system_migration` identity and enforces the credential policy by user type. During the migration operation, the configured `afterMigrate` callback applies the runtime privileges and removes the temporary `CREATE` privilege on `public`.
 
 Do not start the new API version until the migration command and callback have completed successfully and the post-migration checks have passed.
 
@@ -375,18 +375,49 @@ Verify the intended runtime function privileges:
 ```sql
 SELECT
     has_function_privilege(
-        'dovaryn_api',
-        'dovaryn_core.next_employee_id()',
-        'EXECUTE'
+            'dovaryn_api',
+            'dovaryn_core.next_employee_id()',
+            'EXECUTE'
     ) AS api_can_execute_next_employee_id,
     has_function_privilege(
-        'dovaryn_api',
-        'dovaryn_core.audit_events_reject_change()',
-        'EXECUTE'
-    ) AS api_can_execute_audit_trigger;
+            'dovaryn_api',
+            'dovaryn_core.trim_java(text)',
+            'EXECUTE'
+    ) AS api_can_execute_trim_java,
+    has_function_privilege(
+            'dovaryn_api',
+            'dovaryn_core.audit_events_reject_change()',
+            'EXECUTE'
+    ) AS api_can_execute_audit_trigger,
+    has_function_privilege(
+            'dovaryn_api',
+            'dovaryn_core.protect_system_migration_identity()',
+            'EXECUTE'
+    ) AS api_can_execute_identity_trigger;
 ```
 
-The runtime role must be able to execute `next_employee_id()` when required by application operations, but must not have direct execution privileges on the audit trigger function.
+The runtime role must be able to execute `next_employee_id()` and `trim_java(TEXT)` when required by application operations, but must not have direct execution privileges on the audit or identity trigger functions.
+
+Verify that `PUBLIC` cannot execute the normalization function:
+
+```sql
+SELECT EXISTS (
+    SELECT 1
+    FROM pg_proc AS p
+             JOIN pg_namespace AS n
+                  ON n.oid = p.pronamespace
+             CROSS JOIN LATERAL aclexplode(
+            COALESCE(p.proacl, acldefault('f', p.proowner))
+                                ) AS privilege
+    WHERE n.nspname = 'dovaryn_core'
+      AND p.proname = 'trim_java'
+      AND pg_get_function_identity_arguments(p.oid) = 'text'
+      AND privilege.grantee = 0
+      AND privilege.privilege_type = 'EXECUTE'
+) AS public_can_execute_trim_java;
+```
+
+The result must be `false`. The callback explicitly grants `EXECUTE` to `dovaryn_api` while keeping it revoked from `PUBLIC`.
 
 Verify that the technical `system_migration` identity was hardened by V36:
 
@@ -399,10 +430,10 @@ SELECT
     active,
     password IS NULL AS has_no_password
 FROM dovaryn_core.users
-WHERE LOWER(BTRIM(username)) = 'system_migration';
+WHERE LOWER(dovaryn_core.trim_java(username)) = 'system_migration';
 ```
 
-The query must return exactly one row: username `system_migration`, e-mail `system-migration@internal.invalid`, type `SYSTEM`, role `EMPLOYEE`, `active` false, and no password. The constraints `ck_users_password_by_type`, `ck_users_system_migration_identity`, `ck_users_reserved_system_migration_email`, and `ck_users_system_migration_inactive` must exist and be validated. The trigger `trg_users_guard_system_migration_identity` must exist, be enabled, and reference `dovaryn_core.protect_system_migration_identity()`.
+The query must return exactly one row: username `system_migration`, e-mail `system-migration@internal.invalid`, type `SYSTEM`, role `EMPLOYEE`, `active` false, and no password. The constraints `ck_users_password_by_type`, `ck_users_system_migration_identity`, `ck_users_reserved_system_migration_email`, `ck_users_system_migration_inactive`, and `ck_users_username_not_system` must exist and be validated. The trigger `trg_users_guard_system_migration_identity` must exist, be enabled, and reference `dovaryn_core.protect_system_migration_identity()`.
 
 Also verify that:
 
