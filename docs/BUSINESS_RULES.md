@@ -134,7 +134,9 @@
 ### Reserved Users
 
 - The username `system` (case-insensitive, ignoring surrounding spaces) is reserved for the actor of system-generated operations, such as the daily yield, and is rejected when creating a user and for the initial admin. The `ck_users_username_not_system` check constraint enforces the same rule in the database.
-- `system_migration` is a reserved technical user created by migration `V6` and hardened by `V8` with a BCrypt password hash and the reserved email address `system-migration@invalid.example`. It is inactive and cannot authenticate. It is the recorded actor for transactions that already existed when V6 was applied, because their original actors could not be reliably determined.
+- `system_migration` is a reserved technical user created by migration `V6`. Migration `V36` classifies it as a `SYSTEM` identity: it has no password, the reserved email address `system-migration@internal.invalid`, the `EMPLOYEE` role, and is inactive. It cannot authenticate. It is the recorded actor for transactions that already existed when V6 was applied, because their original actors could not be reliably determined.
+- The database protects the technical identity against changes to its internal ID, username, e-mail, user type, employee ID, full name, and role. Its active status cannot change, and the user cannot be deleted. The `BEFORE UPDATE OR DELETE` trigger identifies the technical user using its previous row state, preventing combined updates from bypassing the check constraints. See [User Identity Constraints](DATABASE.md#user-identity-constraints).
+- Credentials depend on the user type: `HUMAN` users must have a password, while `SYSTEM` users must not have one. A missing stored password never matches any supplied password.
 
 ### Administration
 
@@ -148,7 +150,7 @@
 ### Password Change and Logout
 
 - Any authenticated user can change their own password through `PATCH /api/v1/auth/password`, sending the current and the new password. A successful change returns `204 No Content`.
-- The current password must be correct, and the new password must differ from it. Otherwise the request is rejected with `400 Bad Request`.
+- The current password must be correct, and the new password must differ from it. A user without a stored password hash is treated as having an incorrect current password. Otherwise the request is rejected with `400 Bad Request`.
 - A password change locks the user row, so concurrent changes are serialized. It increments the `token_version`, so every token issued before the change, including the one used in the request, is rejected with `401 Unauthorized`, and the user must log in again.
 - Any authenticated user can log out through `POST /api/v1/auth/logout`. A successful logout returns `204 No Content`.
 - Logout locks the user row using `SELECT ... FOR UPDATE` and increments `token_version`, invalidating every previously issued token, including tokens used by other sessions and devices. The user must authenticate again to obtain a valid token.

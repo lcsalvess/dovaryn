@@ -15,7 +15,7 @@ The `test` profile is intentionally different: Spring Boot-managed Flyway remain
 - `V5__normalize_email_uniqueness.sql` lowercases the existing e-mails of `users` and `clients` and replaces the case-sensitive unique constraints with unique indexes on `LOWER(email)` (names kept: `uk_users_email` and `uk_clients_email`).
 - `V6__add_transaction_performed_by_user.sql` creates the inactive technical user `system_migration`, adds the `performed_by_user_id` column to `transactions` as nullable, attributes the existing transactions to that user, and then makes the column `NOT NULL` with the foreign key `fk_transactions_performed_by_user`. It also aborts if a `system_migration` user already exists with unexpected data. V6 initializes the technical user's `created_at` and `updated_at` using `CURRENT_TIMESTAMP`.
 - `V7__normalize_username_uniqueness.sql` lowercases and trims the existing usernames and replaces the case-sensitive unique constraint with a unique index on `LOWER(username)` (name kept: `uk_users_username`).
-- `V8__harden_system_migration_user.sql` replaces the placeholder password of `system_migration` with a BCrypt hash, changes its e-mail to the reserved address `system-migration@invalid.example`, keeps the user inactive, and updates `updated_at` using `CURRENT_TIMESTAMP`.
+- `V8__harden_system_migration_user.sql` replaces the placeholder password of `system_migration` with a BCrypt hash, changes its e-mail to the reserved address `system-migration@invalid.example`, keeps the user inactive, and updates `updated_at` using `CURRENT_TIMESTAMP`. V36 later removes this password and replaces the e-mail with `system-migration@internal.invalid`.
 - `V9__add_account_balance_upper_bound.sql` adds the `ck_accounts_balance_max` check constraint (`balance <= 9999999999999.99`).
 - `V10__add_user_token_version.sql` adds the `token_version` column to `users` (`INTEGER NOT NULL DEFAULT 0`), the credential version carried by every JWT.
 - `V11__keep_system_migration_user_inactive.sql` adds the `ck_users_system_migration_inactive` check constraint, so the `system_migration` user can never be active.
@@ -43,6 +43,7 @@ The `test` profile is intentionally different: Spring Boot-managed Flyway remain
 - `V33__add_user_identity_metadata.sql` introduces user identity metadata by adding `user_type`, `employee_id`, and `full_name` to `users`. It distinguishes HUMAN users from SYSTEM users, assigns deterministic employee IDs to existing HUMAN users, and introduces a PostgreSQL sequence and `next_employee_id()` function for generating new employee IDs. Constraints and triggers enforce identity consistency and prevent changes to immutable identity attributes. Legacy HUMAN users may temporarily have a NULL `full_name` until their records are populated. SYSTEM users must have NULL `employee_id` and `full_name`.
 - `V34__require_full_name_for_human_users.sql` enforces that every HUMAN user has a non-null `full_name`, while SYSTEM users must retain NULL. It adds the check constraint as `NOT VALID` and validates it separately to reduce the impact of locking during deployment. The constraint assumes all existing HUMAN users have already been populated.
 - `V35__move_application_objects_to_dovaryn_core.sql` moves the application database objects from `public` into the dedicated `dovaryn_core` schema. It moves 11 tables, the standalone `account_number_seq` sequence, `employee_id_seq` when it remains in the legacy schema, and 5 functions. It recreates `next_employee_id()` with `SECURITY DEFINER` and a pinned `search_path`, explicitly referencing `dovaryn_core.employee_id_seq`. The migration requires the target schema to exist, the executing migration user to own the source objects, and that user to have `CREATE` on the target schema.
+- `V36__harden_system_migration_identity.sql` hardens the technical `system_migration` identity and enforces the credential policy by user type. It locks `users` (`ACCESS EXCLUSIVE`) and validates the existing data first, failing with descriptive errors if there is not exactly one SYSTEM user named `system_migration`, if any HUMAN user has no password, if any other SYSTEM user has a password, or if another user already uses the reserved e-mail. It then makes `users.password` nullable, normalizes `system_migration` (canonical username, e-mail `system-migration@internal.invalid`, role `EMPLOYEE`, no password, inactive) while preserving its ID and the transaction references, adds three check constraints, and creates the `trg_users_guard_system_migration_identity` trigger (see "User Identity Constraints" below). `user_type` is already `NOT NULL` (V33), and the unique index on `LOWER(username)` (V7) already prevents a case-variant duplicate of `system_migration`.
 
 ### Schema and Migration Conventions
 
@@ -50,7 +51,7 @@ The `test` profile is intentionally different: Spring Boot-managed Flyway remain
 - The application tables, sequences, and functions are managed in `dovaryn_core`. Flyway's `flyway_schema_history` is also stored there. In fresh databases, the Flyway Maven Plugin creates its history in the configured default schema. For existing databases, `prepare-existing-schema.sql` relocates the history table from `public` before V35 is applied.
 - `beforeEachMigrate.sql` sets the migration session's `search_path` to `public, dovaryn_core`. This preserves the resolution order expected by historical migrations V1–V34, while new migrations must explicitly qualify application objects with `dovaryn_core`.
 - `spring.datasource.hikari.schema` and `hibernate.default_schema` point to `dovaryn_core` for application connections. The Flyway Maven Plugin uses `dovaryn_core` through its `defaultSchema` configuration in `pom.xml`. The test profile explicitly sets `spring.flyway.default-schema=dovaryn_core` for Spring Boot-managed test migrations.
-- Schema changes must be added as new versioned migrations (`V36__description.sql`, and so on). Migrations that have already been applied must not be edited, because Flyway validates their checksums, comments included. Changes to the runtime role's privilege policy belong in `database/callback/afterMigrate__apply_runtime_privileges.sql`, not in previously applied migrations.
+- Schema changes must be added as new versioned migrations (`V37__description.sql`, and so on). Migrations that have already been applied must not be edited, because Flyway validates their checksums, comments included. Changes to the runtime role's privilege policy belong in `database/callback/afterMigrate__apply_runtime_privileges.sql`, not in previously applied migrations.
 
 ### Index Migrations on Large Tables
 
@@ -118,6 +119,32 @@ The test dependencies retain Flyway at test scope. This allows the normal `test`
 
 ---
 
+## User Identity Constraints
+
+`users` carries constraints and a trigger that tie the credential policy to the user type and protect the reserved technical identity. They apply to every database role, including the owner.
+
+| Constraint                                 | Origin | Rule                                                                                                                                                                                                                  |
+| ------------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ck_users_password_by_type`                | V36    | HUMAN users must have a password; SYSTEM users must not have one.                                                                                                                                                     |
+| `ck_users_system_migration_identity`       | V36    | A username that is recognized as `system_migration` (`LOWER(BTRIM(username))`) must be stored exactly as `system_migration` and must belong to a SYSTEM user with role `EMPLOYEE` and e-mail `system-migration@internal.invalid`. |
+| `ck_users_reserved_system_migration_email` | V36    | The reserved e-mail (compared with `LOWER(BTRIM(email))`) can only belong to the `system_migration` SYSTEM user.                                                                                                      |
+| `ck_users_system_migration_inactive`       | V11    | `system_migration` can never be active. V36 deliberately does not repeat this rule in the identity constraint (see below).                                                                                                                        |
+| `trg_users_guard_system_migration_identity` | V36 | `BEFORE UPDATE OR DELETE` trigger that protects the `system_migration` SYSTEM user, identified by its previous state (`OLD`). It rejects deleting the user and changing its `id`, `username`, `email`, `user_type`, `employee_id`, `full_name`, `role`, or `active` flag. It raises `check_violation` carrying the name of `ck_users_system_migration_identity` (deletion and identity fields) or `ck_users_system_migration_inactive` (active flag). |
+
+Notes:
+
+- Check constraints only see the new row, so on their own they protect the identity only while the username remains `system_migration`: a single `UPDATE` that renamed the user and changed its e-mail, role, and active flag together would satisfy all of them. The trigger closes this gap by comparing `OLD` and `NEW`, and it also rejects `DELETE`. Its name sorts before `trg_users_prevent_identity_update` (V33), and PostgreSQL fires triggers of the same kind alphabetically, so an attempt to change `user_type` or `employee_id` of `system_migration` is also reported with the mapped identity constraint. `TRUNCATE` is not covered by this trigger; truncating `users` is already blocked while `transactions` references it, and `transactions` rejects `TRUNCATE` itself.
+- Because the trigger rejects `DELETE`, test cleanup and any future maintenance must not delete the technical user. Tests remove only `HUMAN` users (`UserTestCleaner.deleteHumanUsers()`).
+- The identity constraint requires the exact canonical username. A row cannot be updated to, for example, `' SYSTEM_MIGRATION '`, even if the rest of the identity is valid.
+- The reserved-e-mail constraint deliberately compares with `LOWER(BTRIM(email))`, which is stricter than the `LOWER(email)` unique index of V5. It reserves the address, so a variant with different case or surrounding spaces is rejected even though it would not collide in the index.
+- Deleting `system_migration`, renaming it, or changing its e-mail, role, user type, employee ID, or full name is reported as `ck_users_system_migration_identity`, and activating it is reported as `ck_users_system_migration_inactive`. Both come from the trigger, which runs before the check constraints, so the names the application maps are the same whichever mechanism rejects the change.
+- The inactive status is enforced by `ck_users_system_migration_inactive` (V11) and is intentionally not duplicated in `ck_users_system_migration_identity` (V36). The `trg_users_guard_system_migration_identity` trigger intercepts attempts to change the `active` flag of the `system_migration` user and raises a violation using the V11 constraint name, preserving the application's existing business-error mapping. When adding overlapping constraints, consider PostgreSQL's constraint-reporting order and verify that the reported constraint remains compatible with the application's error handling.
+- The V36 constraints and the trigger violations are translated into `409 Conflict` responses by the `DatabaseConstraint` enum and the data integrity handler: `ck_users_system_migration_identity` returns the reserved-username message, `ck_users_reserved_system_migration_email` returns the same message as a duplicate user e-mail (so the reserved status of the address is not revealed), and `ck_users_system_migration_inactive` returns the system-user-cannot-be-reactivated message. `ck_users_password_by_type` is not mapped because the application never creates a human user without a password.
+- `users.password` is nullable, but only SYSTEM users may be without a password. The `User` entity declares `password` as `@Nullable`; creating a human user and changing a password still require a non-null value, and the password change flow treats a missing stored hash as an invalid current password.
+- The runtime role keeps `UPDATE (password)` on `users`. For `system_migration`, any attempt to set a password is rejected by `ck_users_password_by_type`.
+
+---
+
 ## Database Roles and Privileges
 
 ### Schema Organization
@@ -126,7 +153,7 @@ The database uses three schemas with separate responsibilities:
 
 - `public` is the PostgreSQL default schema and remains available for compatibility with historical migrations V1–V34. Application objects are moved out of this schema by V35. Neither `dovaryn_api` nor `PUBLIC` may create objects in it. `dovaryn_migrator` receives temporary `CREATE` access while legacy migrations still need it; this privilege is revoked automatically after V35 through the configured migration callback.
 - `dovaryn_core` contains the application tables, sequences, functions, and Flyway migration history. In local and production environments, `dovaryn_migrator` owns this schema and its managed objects. The runtime role receives `USAGE` but not `CREATE`. The test profile uses `dovaryn_tester` as the schema and database owner.
-- `dovaryn_admin` contains narrowly scoped administrative functions used to finalize database privileges. It is owned by the PostgreSQL administrator who runs the bootstrap script. The migration role receives `USAGE` and permission to execute the designated helper function, but cannot create objects in this schema. The runtime role and `PUBLIC` receive no access.
+- `dovaryn_admin` contains narrowly scoped administrative functions used to finalize database privileges. It is owned by the PostgreSQL administrator who runs the bootstrap script. The migration role receives `USAGE` and permission to execute the designated helper function, but cannot create objects in this schema. The runtime role and `PUBLIC` receive neither `USAGE` nor `CREATE`; the privilege callback verifies this on every run.
 
 ### Database Roles
 
@@ -148,11 +175,21 @@ The runtime table, column, sequence, and function grants are applied by the Flyw
 
 The callback is configured in the Flyway Maven Plugin through `callbackLocations` and executes as `dovaryn_migrator` during the independent migration operation. It is not part of Spring Boot application startup.
 
-The callback is the single source of truth for the runtime role's object privileges. It revokes existing privileges on the managed tables and sequences, removes previous column-level INSERT and UPDATE grants on `users`, and revokes previous execution privileges on `next_employee_id()`. It then applies only the explicit table, column, sequence, and function grants required by the application.
+The callback is the single source of truth for the runtime role's object privileges. It runs as one `DO` block, so there is no window in which `dovaryn_api` has lost its grants but not yet received them. Before changing any privilege, it validates the following invariants and fails the migration operation if any of them does not hold:
 
-It also revokes global and schema-specific default privileges previously granted to `dovaryn_api` for objects created by `dovaryn_migrator`. Consequently, newly created tables and sequences do not automatically become accessible to the runtime role. Any new grants required by the application must be explicitly added to this callback.
+- Flyway is connected as `dovaryn_migrator`, and that role exists.
+- The Flyway history table exists in `dovaryn_core` and records a successful V35. This check runs first, so a pre-V35 database fails with a descriptive message instead of `relation does not exist`.
+- `dovaryn_core.next_employee_id()` is owned by `dovaryn_migrator`, is `SECURITY DEFINER`, and has `search_path = pg_catalog, pg_temp`.
+- The `dovaryn_core` schema and every table, sequence, view, and function in it are owned by `dovaryn_migrator`. `REVOKE` and `ALTER DEFAULT PRIVILEGES` only take effect on objects the migrator owns; otherwise PostgreSQL emits a warning and silently keeps stale privileges. This also detects legacy objects that `transfer-existing-ownership.sql` did not transfer, and extension objects installed in the schema.
+- `dovaryn_admin.revoke_migrator_create_on_public()` is owned by the owner of `dovaryn_admin` (not the migrator), is `SECURITY DEFINER` with a pinned `search_path`, is executable by `dovaryn_migrator`, and is executable neither by `dovaryn_api` nor by `PUBLIC`. In addition, `dovaryn_migrator` must have `USAGE` on `dovaryn_admin`, while neither `dovaryn_api` nor `PUBLIC` may have `USAGE` or `CREATE` on it.
 
-After confirming that V35 has been successfully applied, the callback invokes `dovaryn_admin.revoke_migrator_create_on_public()`.
+It then resets the privileges of `PUBLIC` and `dovaryn_api` on the schema and on all existing tables, sequences, and functions in `dovaryn_core` (`REVOKE ALL ... ON ALL ... IN SCHEMA`), instead of revoking from a fixed list. An object that is added later, or that a list would have missed, therefore cannot keep an old grant. Table-level `REVOKE` also removes column-level grants, so no separate column `REVOKE` is needed. The callback grants `USAGE` on `dovaryn_core` to `dovaryn_api` and then applies only the explicit table, column, sequence, and function grants required by the application.
+
+Because `PUBLIC` is included in the reset, any additional role (reporting, BI, logical backup) that previously relied on access inherited from `PUBLIC` must receive explicit grants.
+
+It also revokes global and schema-specific default privileges previously granted to `PUBLIC` and `dovaryn_api` for objects created by `dovaryn_migrator`. Consequently, newly created tables and sequences do not automatically become accessible to the runtime role. Any new grants required by the application must be explicitly added to this callback.
+
+Once the invariants above hold, the callback invokes `dovaryn_admin.revoke_migrator_create_on_public()` as its last step.
 
 This administrative helper:
 
@@ -234,9 +271,11 @@ PostgreSQL requires `SELECT` and `UPDATE` privileges on at least one column of t
 
 Objects created later by `dovaryn_migrator` receive no default privileges for `dovaryn_api`. A new table or sequence is therefore closed to the runtime role until it is explicitly included in the privilege callback. Sequences backing `GENERATED ... AS IDENTITY` columns need no separate grant, because `INSERT` on the table is sufficient; standalone sequences such as `account_number_seq` do.
 
-The callback fails the Flyway migration operation if Flyway is not connected as `dovaryn_migrator`, rather than silently skipping the privilege policy. The `test` profile does not load `database/callback`; it uses `dovaryn_tester` for both the application datasource and Spring Boot-managed Flyway so integration tests can manage their fixtures.
+The callback fails the Flyway migration operation if Flyway is not connected as `dovaryn_migrator`, rather than silently skipping the privilege policy. The regular `test` profile does not register `database/callback`; it uses `dovaryn_tester` for both the application datasource and Spring Boot-managed Flyway so integration tests can manage their fixtures. The dedicated least-privilege integration tests load the callback explicitly while connected as `dovaryn_migrator`, exercising the same policy against a real PostgreSQL instance.
 
 ### Privilege Verification
+
+The database constraints of V36 are verified by `SystemMigrationIdentityIntegrationTests`, which exercises them through JDBC (bypassing application validation) in transactions that are rolled back. `LegacyDatabaseUpgradeTests` verifies that upgrading a legacy database through V36 leaves exactly one canonical, inactive, passwordless `system_migration` user, all three validated V36 constraints, the validated V11 inactivity constraint, and the enabled identity protection trigger.
 
 The runtime and migration role separation is verified in CI by `LeastPrivilegeSmokeTests`, which migrates an empty database as `dovaryn_migrator` and checks what `dovaryn_api` can and cannot do, including that new objects are closed by default and that ledger triggers are enabled.
 

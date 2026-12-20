@@ -38,7 +38,7 @@ Validation errors also include the invalid fields. The same structure is used fo
 | Unexpected error                                                                                                                        | `500 Internal Server Error` |
 | Address provider or database unavailable, row-lock wait timeout, or authentication infrastructure unavailable                           | `503 Service Unavailable`   |
 
-Database integrity violations are translated by constraint name through the `DatabaseConstraint` enum. A duplicate client CPF or email, a duplicate username or user email, a second active account of the same type, a balance above the limit, a reserved username, or an attempt to activate the `system_migration` user returns `409 Conflict` with a message identifying the problem. Other integrity violations return `500 Internal Server Error` with a generic message.
+Database integrity violations are translated by constraint name through the `DatabaseConstraint` enum. A duplicate client CPF or email, a duplicate username or user email, a second active account of the same type, a balance above the limit, a reserved username or e-mail, or an attempt to activate the `system_migration` user returns `409 Conflict` with a message identifying the problem. Other integrity violations return `500 Internal Server Error` with a generic message.
 
 Only the SQLState and constraint name are logged for database integrity violations, never the exception detail, because database details may contain row values. The constraint is identified by the name reported by the database, not by the exception message.
 
@@ -123,9 +123,9 @@ The runtime role must never own application objects or receive schema creation p
 
 The `public` schema remains in the database to preserve compatibility with the historical migration sequence. Migration V35 moves the application objects into `dovaryn_core`. After V35 succeeds, the migration callback uses the restricted administrative helper to revoke the migration role's temporary `CREATE` privilege on `public`.
 
-The `afterMigrate` callback also applies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. Trigger functions are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
+The `afterMigrate` callback first validates ownership of the `dovaryn_core` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. Trigger functions are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
 
-The test profile does not execute the production/local privilege callback. Test database permissions are managed independently through `dovaryn_tester`.
+The regular test profile does not execute the production/local privilege callback. Test database permissions are managed independently through `dovaryn_tester`; the dedicated least-privilege tests load the callback explicitly.
 
 See [Database](DATABASE.md) for the schema design, migration history, privilege model, and detailed database configuration.
 
@@ -145,7 +145,7 @@ The `dovaryn_migrator` PostgreSQL role is used for migration operations. Its cre
 
 The `local` and `prod` application profiles configure only the `dovaryn_api` datasource. Flyway is not started automatically when the API starts.
 
-The normal `test` profile is intentionally different: it retains Spring Boot-managed Flyway using the `dovaryn_tester` credentials. The production privilege callback in `database/callback` is excluded from that profile.
+The normal `test` profile is intentionally different: it retains Spring Boot-managed Flyway using the `dovaryn_tester` credentials. The production privilege callback in `database/callback` is not registered in that profile; the dedicated least-privilege tests load it explicitly.
 
 The migration files are maintained outside the application resources. The migration execution environment must have access to the project `pom.xml` and the `database/` directory. Do not expect the executable API JAR to contain the migration SQL files or to execute migrations itself.
 
@@ -334,7 +334,7 @@ Detailed database creation, role configuration, and environment variable instruc
 
 After a database upgrade or fresh provisioning, verify the migration history and effective privileges before returning the application to normal operation.
 
-Confirm that Flyway records V35 as successful:
+Confirm that Flyway records V35 and V36 as successful:
 
 ```sql
 SELECT
@@ -388,13 +388,29 @@ SELECT
 
 The runtime role must be able to execute `next_employee_id()` when required by application operations, but must not have direct execution privileges on the audit trigger function.
 
+Verify that the technical `system_migration` identity was hardened by V36:
+
+```sql
+SELECT
+    username,
+    email,
+    user_type,
+    role,
+    active,
+    password IS NULL AS has_no_password
+FROM dovaryn_core.users
+WHERE LOWER(BTRIM(username)) = 'system_migration';
+```
+
+The query must return exactly one row: username `system_migration`, e-mail `system-migration@internal.invalid`, type `SYSTEM`, role `EMPLOYEE`, `active` false, and no password. The constraints `ck_users_password_by_type`, `ck_users_system_migration_identity`, `ck_users_reserved_system_migration_email`, and `ck_users_system_migration_inactive` must exist and be validated. The trigger `trg_users_guard_system_migration_identity` must exist, be enabled, and reference `dovaryn_core.protect_system_migration_identity()`.
+
 Also verify that:
 
 - Application tables, sequences, and functions are located in `dovaryn_core`.
 - Flyway history is located in `dovaryn_core`.
 - The migration role owns the application objects.
 - The runtime role has only its intended application privileges.
-- The runtime role cannot access the restricted administrative schema.
+- The runtime role and `PUBLIC` cannot use or create objects in the restricted administrative schema.
 - Application startup, readiness, authentication, and representative database operations succeed.
 
 Do not return the application to normal operation until the migration state and effective database privileges have been verified.
@@ -410,7 +426,7 @@ If an upgrade fails:
 5. Do not restart the entire upgrade sequence without checking which scripts and migrations have already completed.
 6. Use the verified pre-upgrade backup as the recovery point when a consistent rollback is required.
 
-Migration V35 changes object schemas, so reverting only the application binary is not a complete database rollback strategy. Any restoration must account for both the database state and the application version being deployed.
+Migrations V35 and V36 change object schemas and the credential model of the technical user, so reverting only the application binary is not a complete database rollback strategy. Any restoration must account for both the database state and the application version being deployed.
 
 If the migration command fails, do not start the API. Determine whether the failure occurred in a versioned migration or in a callback, and inspect both the Flyway history and actual database state before attempting recovery.
 
