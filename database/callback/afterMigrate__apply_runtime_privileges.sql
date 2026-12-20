@@ -430,8 +430,15 @@ $$
         --
         -- All functions were revoked from PUBLIC and dovaryn_api above.
 
+        -- Required for employee ID generation.
         GRANT EXECUTE
             ON FUNCTION dovaryn_core.next_employee_id()
+            TO dovaryn_api;
+
+        -- Used by CHECK constraints and trigger WHEN expressions
+        -- that enforce canonical usernames and reserved identities.
+        GRANT EXECUTE
+            ON FUNCTION dovaryn_core.trim_java(TEXT)
             TO dovaryn_api;
 
         -- ============================================================

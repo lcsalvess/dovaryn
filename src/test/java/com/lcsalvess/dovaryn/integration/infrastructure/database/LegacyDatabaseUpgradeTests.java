@@ -131,6 +131,7 @@ class LegacyDatabaseUpgradeTests {
   );
 
   private static final List<String> FUNCTIONS = List.of(
+      "trim_java(text)",
       "audit_events_reject_change()",
       "transactions_reject_change()",
       "validate_user_identity_before_insert()",
@@ -686,7 +687,7 @@ class LegacyDatabaseUpgradeTests {
             role,
             active
         FROM dovaryn_core.users
-        WHERE LOWER(BTRIM(username)) = 'system_migration'
+        WHERE LOWER(dovaryn_core.trim_java(username)) = 'system_migration'
         """;
 
     try (Statement statement = connection.createStatement();
@@ -748,7 +749,8 @@ class LegacyDatabaseUpgradeTests {
               'ck_users_password_by_type',
               'ck_users_system_migration_identity',
               'ck_users_reserved_system_migration_email',
-              'ck_users_system_migration_inactive'
+              'ck_users_system_migration_inactive',
+              'ck_users_username_not_system'
           )
         """;
 
@@ -758,10 +760,10 @@ class LegacyDatabaseUpgradeTests {
       assertTrue(resultSet.next());
 
       assertEquals(
-          4,
+          5,
           resultSet.getInt(1),
-          "All three V36 constraints and the V11 inactivity constraint "
-              + "must exist and be validated."
+          "All three new V36 constraints and the updated V11/V15 "
+              + "constraints must exist and be validated."
       );
     }
 

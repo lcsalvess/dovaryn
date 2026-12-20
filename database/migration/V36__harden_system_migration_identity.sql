@@ -6,6 +6,49 @@
 LOCK TABLE dovaryn_core.users IN ACCESS EXCLUSIVE MODE;
 
 -- ============================================================
+-- Java-compatible string normalization
+-- ============================================================
+
+-- Java String.trim() removes leading and trailing characters
+-- whose code points are less than or equal to U+0020.
+--
+-- PostgreSQL BTRIM removes only the characters supplied in its
+-- second argument. Build the complete U+0001..U+0020 character
+-- set to reproduce Java String.trim() behavior.
+--
+-- U+0000 is intentionally excluded because PostgreSQL TEXT
+-- cannot contain the null character.
+
+CREATE FUNCTION dovaryn_core.trim_java(input_text TEXT)
+    RETURNS TEXT
+    LANGUAGE SQL
+    IMMUTABLE
+    STRICT
+    SET search_path = pg_catalog, pg_temp
+AS
+$$
+SELECT pg_catalog.btrim(
+               $1,
+               (SELECT pg_catalog.string_agg(
+                               pg_catalog.chr(code_point),
+                               '' ORDER BY code_point
+                       )
+                FROM pg_catalog.generate_series(1, 32)
+                         AS code_points(code_point))
+       );
+$$;
+
+COMMENT ON FUNCTION dovaryn_core.trim_java(TEXT) IS
+    'Trims leading and trailing characters U+0001 through U+0020, matching Java String.trim().';
+
+-- Do not expose the helper to PUBLIC by default.
+-- The runtime role receives explicit EXECUTE through the privilege callback.
+
+REVOKE ALL PRIVILEGES
+    ON FUNCTION dovaryn_core.trim_java(TEXT)
+    FROM PUBLIC;
+
+-- ============================================================
 -- Validate existing data before applying the new constraints
 -- ============================================================
 
@@ -17,12 +60,15 @@ $$
         human_users_without_password     BIGINT;
         other_system_users_with_password BIGINT;
         reserved_email_conflicts         BIGINT;
+        reserved_system_username_rows    BIGINT;
     BEGIN
         SELECT COUNT(*) FILTER (
-            WHERE LOWER(BTRIM(username)) = 'system_migration'
+            WHERE LOWER(dovaryn_core.trim_java(username))
+                = 'system_migration'
             ),
                COUNT(*) FILTER (
-                   WHERE LOWER(BTRIM(username)) = 'system_migration'
+                   WHERE LOWER(dovaryn_core.trim_java(username))
+                             = 'system_migration'
                        AND user_type = 'SYSTEM'
                    ),
                COUNT(*) FILTER (
@@ -31,20 +77,27 @@ $$
                    ),
                COUNT(*) FILTER (
                    WHERE user_type = 'SYSTEM'
-                       AND LOWER(BTRIM(username)) <> 'system_migration'
+                       AND LOWER(dovaryn_core.trim_java(username))
+                             <> 'system_migration'
                        AND password IS NOT NULL
                    ),
                COUNT(*) FILTER (
-                   WHERE LOWER(BTRIM(email)) =
-                         'system-migration@internal.invalid'
-                       AND LOWER(BTRIM(username)) <> 'system_migration'
+                   WHERE LOWER(dovaryn_core.trim_java(email))
+                             = 'system-migration@internal.invalid'
+                       AND LOWER(dovaryn_core.trim_java(username))
+                             <> 'system_migration'
+                   ),
+               COUNT(*) FILTER (
+                   WHERE LOWER(dovaryn_core.trim_java(username))
+                       = 'system'
                    )
         INTO
             matching_username_rows,
             system_migration_system_rows,
             human_users_without_password,
             other_system_users_with_password,
-            reserved_email_conflicts
+            reserved_email_conflicts,
+            reserved_system_username_rows
         FROM dovaryn_core.users;
 
         IF matching_username_rows <> 1
@@ -70,6 +123,12 @@ $$
         IF reserved_email_conflicts > 0 THEN
             RAISE EXCEPTION
                 'Reserved email system-migration@internal.invalid is already used by another user.';
+        END IF;
+
+        IF reserved_system_username_rows > 0 THEN
+            RAISE EXCEPTION
+                'Cannot enforce reserved username system: found % conflicting users.',
+                reserved_system_username_rows;
         END IF;
     END;
 $$;
@@ -99,7 +158,8 @@ $$
             role       = 'EMPLOYEE',
             active     = FALSE,
             updated_at = CURRENT_TIMESTAMP
-        WHERE LOWER(BTRIM(username)) = 'system_migration'
+        WHERE LOWER(dovaryn_core.trim_java(username))
+            = 'system_migration'
           AND user_type = 'SYSTEM';
 
         GET DIAGNOSTICS updated_rows = ROW_COUNT;
@@ -111,6 +171,36 @@ $$
         END IF;
     END;
 $$;
+
+-- ============================================================
+-- Refresh legacy username constraints
+-- ============================================================
+
+-- V11: preserve the original constraint name because the
+-- application maps this name to a specific business error.
+
+ALTER TABLE dovaryn_core.users
+    DROP CONSTRAINT ck_users_system_migration_inactive;
+
+ALTER TABLE dovaryn_core.users
+    ADD CONSTRAINT ck_users_system_migration_inactive
+        CHECK (
+            LOWER(dovaryn_core.trim_java(username))
+                <> 'system_migration'
+                OR active = FALSE
+            );
+
+-- V15: preserve the original constraint name and its existing
+-- behavior while applying Java-compatible whitespace normalization.
+
+ALTER TABLE dovaryn_core.users
+    DROP CONSTRAINT ck_users_username_not_system;
+
+ALTER TABLE dovaryn_core.users
+    ADD CONSTRAINT ck_users_username_not_system
+        CHECK (
+            LOWER(dovaryn_core.trim_java(username)) <> 'system'
+            );
 
 -- ============================================================
 -- Password policy by user type
@@ -128,19 +218,24 @@ ALTER TABLE dovaryn_core.users
 -- Technical migration identity
 -- ============================================================
 
--- Any username recognized as the reserved identity must be stored in its
--- exact canonical form and can only belong to the designated SYSTEM user.
+-- Any username recognized as the reserved identity must be stored
+-- in its exact canonical form and can only belong to the designated
+-- SYSTEM user.
+--
 -- Its role and email are immutable through row updates.
 --
--- The inactive status is deliberately not repeated here: it is enforced by
--- ck_users_system_migration_inactive (V11), which the application maps to a
--- business error. PostgreSQL reports the first violated check constraint in
--- alphabetical order, so duplicating the rule would hide that mapping.
+-- The inactive status is deliberately not repeated here: it is
+-- enforced by ck_users_system_migration_inactive (V11).
+--
+-- PostgreSQL reports check violations according to constraint
+-- evaluation order. Duplicating the inactive rule here would hide
+-- the existing V11 business-error mapping.
 
 ALTER TABLE dovaryn_core.users
     ADD CONSTRAINT ck_users_system_migration_identity
         CHECK (
-            LOWER(BTRIM(username)) <> 'system_migration'
+            LOWER(dovaryn_core.trim_java(username))
+                <> 'system_migration'
                 OR (
                 username = 'system_migration'
                     AND user_type = 'SYSTEM'
@@ -154,15 +249,17 @@ ALTER TABLE dovaryn_core.users
 -- ============================================================
 
 -- The reserved email cannot be assigned to another user.
--- Case and surrounding whitespace are ignored when identifying
--- attempts to reuse the reserved address.
+-- Case and Java-compatible surrounding whitespace are ignored
+-- when identifying attempts to reuse the reserved address.
 
 ALTER TABLE dovaryn_core.users
     ADD CONSTRAINT ck_users_reserved_system_migration_email
         CHECK (
-            LOWER(BTRIM(email)) <> 'system-migration@internal.invalid'
+            LOWER(dovaryn_core.trim_java(email))
+                <> 'system-migration@internal.invalid'
                 OR (
-                LOWER(BTRIM(username)) = 'system_migration'
+                LOWER(dovaryn_core.trim_java(username))
+                    = 'system_migration'
                     AND user_type = 'SYSTEM'
                 )
             );
@@ -171,23 +268,22 @@ ALTER TABLE dovaryn_core.users
 -- Immutable technical identity
 -- ============================================================
 
--- CHECK constraints only see the new row, so a single UPDATE that changes
--- the username together with other identity fields would bypass them.
+-- CHECK constraints only see the new row, so a single UPDATE that
+-- changes the username together with other identity fields could
+-- otherwise bypass the identity constraints.
 --
--- This trigger identifies the technical user by its previous state (OLD).
--- It runs before the existing V33 identity-update trigger and before the
--- CHECK constraints, reporting the constraint names already mapped by
--- DatabaseConstraint.
+-- This trigger identifies the technical user by its previous state
+-- (OLD), preventing combined updates from replacing its identity.
 --
--- The protected identity fields include the internal ID, username, email,
--- user type, employee ID, full name and role.
+-- The protected identity fields include the internal ID, username,
+-- email, user type, employee ID, full name and role.
 --
--- The active status remains protected by the V11 constraint, but this
--- trigger explicitly reports the same mapped constraint when an attempt
--- is made to change it.
+-- The active status remains protected by the V11 constraint, but
+-- this trigger explicitly reports the same constraint name when
+-- an attempt is made to change it.
 --
--- DELETE is also rejected to preserve the technical identity even when
--- no other database record references it.
+-- DELETE is also rejected to preserve the technical identity even
+-- when no other database record references it.
 
 CREATE FUNCTION dovaryn_core.protect_system_migration_identity()
     RETURNS TRIGGER
@@ -244,7 +340,8 @@ CREATE TRIGGER trg_users_guard_system_migration_identity
     FOR EACH ROW
     WHEN (
         OLD.user_type = 'SYSTEM'
-            AND LOWER(BTRIM(OLD.username)) = 'system_migration'
+            AND LOWER(dovaryn_core.trim_java(OLD.username))
+            = 'system_migration'
         )
 EXECUTE FUNCTION dovaryn_core.protect_system_migration_identity();
 

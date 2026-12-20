@@ -134,9 +134,38 @@ class SystemMigrationIdentityIntegrationTests {
     );
   }
 
+  @Test
+  @DisplayName(
+      "Database rejects the reserved email preceded by a tab"
+  )
+  void shouldRejectReservedEmailWithLeadingTab() {
+    String username = uniqueUsername("human");
+
+    assertConstraintViolation(
+        RESERVED_SYSTEM_MIGRATION_EMAIL_CONSTRAINT,
+        () -> insertHumanUser(
+            username,
+            TEST_PASSWORD_HASH,
+            "\tSystem-Migration@Internal.Invalid"
+        )
+    );
+  }
+
   // ---------------------------------------------------------------------
   // System migration identity protection
   // ---------------------------------------------------------------------
+
+  @Test
+  @DisplayName(
+      "Database rejects a non-canonical system migration username "
+          + "preceded by a tab"
+  )
+  void shouldRejectNonCanonicalSystemMigrationUsername() {
+    assertConstraintViolation(
+        SYSTEM_MIGRATION_IDENTITY_CONSTRAINT,
+        () -> insertSystemUser("\tsystem_migration", null)
+    );
+  }
 
   @Test
   @DisplayName("Database rejects changing the system migration email")
@@ -217,6 +246,42 @@ class SystemMigrationIdentityIntegrationTests {
             """.formatted(CORE_SCHEMA),
             uniqueUsername("another"),
             "another-system@internal.invalid",
+            userId
+        )
+    );
+  }
+
+  @Test
+  @DisplayName("Database rejects changing the system migration user ID")
+  void shouldRejectChangingSystemMigrationUserId() {
+    long userId = systemMigrationUserId();
+
+    assertConstraintViolation(
+        SYSTEM_MIGRATION_IDENTITY_CONSTRAINT,
+        () -> jdbcTemplate.update(
+            """
+            UPDATE %s.users
+            SET id = id + 1
+            WHERE id = ?
+            """.formatted(CORE_SCHEMA),
+            userId
+        )
+    );
+  }
+
+  @Test
+  @DisplayName("Database rejects changing the system migration full name")
+  void shouldRejectChangingSystemMigrationFullName() {
+    long userId = systemMigrationUserId();
+
+    assertConstraintViolation(
+        SYSTEM_MIGRATION_IDENTITY_CONSTRAINT,
+        () -> jdbcTemplate.update(
+            """
+            UPDATE %s.users
+            SET full_name = 'Changed Technical Identity'
+            WHERE id = ?
+            """.formatted(CORE_SCHEMA),
             userId
         )
     );
@@ -422,8 +487,8 @@ class SystemMigrationIdentityIntegrationTests {
         """
         SELECT id
         FROM %s.users
-        WHERE LOWER(BTRIM(username)) = ?
-        """.formatted(CORE_SCHEMA),
+        WHERE LOWER(%s.trim_java(username)) = ?
+        """.formatted(CORE_SCHEMA, CORE_SCHEMA),
         Long.class,
         SYSTEM_MIGRATION_USERNAME
     );
