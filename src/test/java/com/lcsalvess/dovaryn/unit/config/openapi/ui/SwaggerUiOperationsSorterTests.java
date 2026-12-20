@@ -29,10 +29,10 @@ import org.springframework.web.servlet.resource.TransformedResource;
 class SwaggerUiOperationsSorterTests {
 
   private static final String INITIALIZER_URL =
-      "file:/META-INF/resources/webjars/swagger-ui/5.35.1/swagger-initializer.js";
+      "file:/META-INF/resources/webjars/swagger-ui/5.36.0/swagger-initializer.js";
 
   private static final String CSS_RESOURCE_URL =
-      "file:/META-INF/resources/webjars/swagger-ui/5.35.1/swagger-ui.css";
+      "file:/META-INF/resources/webjars/swagger-ui/5.36.0/swagger-ui.css";
 
   private static final String INITIALIZER_CONTENT =
       """
