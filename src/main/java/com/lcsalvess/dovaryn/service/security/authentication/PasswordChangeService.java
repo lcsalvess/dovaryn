@@ -74,6 +74,7 @@ public class PasswordChangeService {
         rateLimitProtectionService.beginPasswordChangeAttempt(userId);
 
     User user;
+    String currentPasswordHash;
 
     try {
       user = userRepository.findByIdForUpdate(userId)
@@ -81,11 +82,16 @@ public class PasswordChangeService {
               ApiErrorMessages.USER_NOT_FOUND
           ));
 
-      if (!passwordEncoder.matches(dto.currentPassword(), user.getPassword())) {
+      String storedPasswordHash = user.getPassword();
+
+      if (storedPasswordHash == null
+          || !passwordEncoder.matches(dto.currentPassword(), storedPasswordHash)) {
         throw new InvalidCurrentPasswordException(
             ApiErrorMessages.INVALID_CURRENT_PASSWORD
         );
       }
+
+      currentPasswordHash = storedPasswordHash;
     } catch (InvalidCurrentPasswordException exception) {
       // An incorrect current password: the attempt remains counted.
       throw exception;
@@ -98,7 +104,7 @@ public class PasswordChangeService {
     // Current password verified: the attempt is no longer counted against the user.
     rateLimitProtectionService.recordSuccessfulCurrentPasswordVerification(attempt);
 
-    if (passwordEncoder.matches(dto.newPassword(), user.getPassword())) {
+    if (passwordEncoder.matches(dto.newPassword(), currentPasswordHash)) {
       throw new PasswordUnchangedException(
           ApiErrorMessages.PASSWORD_UNCHANGED
       );

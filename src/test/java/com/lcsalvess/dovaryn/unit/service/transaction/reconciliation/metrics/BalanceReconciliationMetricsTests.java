@@ -106,7 +106,7 @@ class BalanceReconciliationMetricsTests {
 
       assertThat(lastSuccessfulRunAffectedAccounts()).isEqualTo(3.0);
       assertThat(lastSuccessfulRunTimestamp())
-          .isEqualTo(expectedTimestamp());
+          .isEqualTo((double) expectedTimestamp());
     }
 
     @Test
@@ -134,7 +134,7 @@ class BalanceReconciliationMetricsTests {
       // Gauges represent only the most recent successful execution.
       assertThat(lastSuccessfulRunAffectedAccounts()).isZero();
       assertThat(lastSuccessfulRunTimestamp())
-          .isEqualTo(expectedTimestamp());
+          .isEqualTo((double) expectedTimestamp());
     }
   }
 

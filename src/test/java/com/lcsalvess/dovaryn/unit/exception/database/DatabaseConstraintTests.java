@@ -95,6 +95,16 @@ class DatabaseConstraintTests {
               .getConstraintName()
       );
       assertEquals(
+          "ck_users_system_migration_identity",
+          DatabaseConstraint.SYSTEM_MIGRATION_IDENTITY
+              .getConstraintName()
+      );
+      assertEquals(
+          "ck_users_reserved_system_migration_email",
+          DatabaseConstraint.SYSTEM_MIGRATION_EMAIL_RESERVED
+              .getConstraintName()
+      );
+      assertEquals(
           "ck_users_username_not_system",
           DatabaseConstraint.USER_USERNAME_RESERVED
               .getConstraintName()

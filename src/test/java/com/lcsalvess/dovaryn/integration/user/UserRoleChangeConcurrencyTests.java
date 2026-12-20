@@ -10,6 +10,7 @@ import com.lcsalvess.dovaryn.exception.user.SelfRoleChangeNotAllowedException;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +49,9 @@ class UserRoleChangeConcurrencyTests {
   private UserRepository userRepository;
 
   @Autowired
+  private UserTestCleaner userTestCleaner;
+
+  @Autowired
   private UserService userService;
 
   @Autowired
@@ -59,7 +63,7 @@ class UserRoleChangeConcurrencyTests {
   @BeforeEach
   void setUp() {
     ledgerTestCleaner.deleteAllTransactions();
-    userRepository.deleteAll();
+    userTestCleaner.deleteHumanUsers();
   }
 
   @AfterEach

@@ -40,6 +40,7 @@ import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldProcessingResul
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldService;
 import com.lcsalvess.dovaryn.support.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
@@ -127,6 +128,9 @@ class TransactionConcurrencyTests {
   private UserRepository userRepository;
 
   @Autowired
+  private UserTestCleaner userTestCleaner;
+
+  @Autowired
   private Clock clock;
 
   @Autowired
@@ -143,7 +147,7 @@ class TransactionConcurrencyTests {
     accountRepository.deleteAll();
     clientRepository.deleteAll();
     addressRepository.deleteAll();
-    userRepository.deleteAll();
+    userTestCleaner.deleteHumanUsers();
 
     testUser = userRepository.saveAndFlush(
         UserTestFactory.userBuilder().build()

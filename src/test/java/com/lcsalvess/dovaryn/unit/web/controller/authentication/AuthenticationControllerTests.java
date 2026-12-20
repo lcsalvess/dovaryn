@@ -1,6 +1,8 @@
 package com.lcsalvess.dovaryn.unit.web.controller.authentication;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -15,6 +17,7 @@ import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.security.ratelimit.RateLimitProtectionService;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +50,9 @@ class AuthenticationControllerTests {
   private UserRepository userRepository;
 
   @Autowired
+  private UserTestCleaner userTestCleaner;
+
+  @Autowired
   private PasswordEncoder passwordEncoder;
 
   @Autowired
@@ -66,7 +72,7 @@ class AuthenticationControllerTests {
   @BeforeEach
   void setUp() {
     ledgerTestCleaner.deleteAllTransactions();
-    userRepository.deleteAll();
+    userTestCleaner.deleteHumanUsers();
 
     testUser = UserTestFactory.userBuilder("auth")
         .withPassword(TEST_PASSWORD, passwordEncoder)
@@ -222,6 +228,27 @@ class AuthenticationControllerTests {
                       "password": "%s"
                   }
                   """.formatted(testUser.getUsername(), TEST_PASSWORD)))
+          .andExpect(status().isUnauthorized())
+          .andExpect(jsonPath("$.status").value(401))
+          .andExpect(jsonPath("$.message")
+              .value(ApiErrorMessages.INVALID_CREDENTIALS));
+    }
+
+    @Test
+    @DisplayName(
+        "Should reject the system migration user like any invalid credentials"
+    )
+    void shouldRejectSystemMigrationUserLogin() throws Exception {
+      User systemUser = userRepository
+          .findByUsernameIgnoreCase("system_migration")
+          .orElseThrow();
+
+      // Guards against a vacuous pass: the technical user must exist,
+      // be inactive and have no stored password hash.
+      assertNull(systemUser.getPassword());
+      assertFalse(systemUser.isActive());
+
+      login("system_migration", TEST_PASSWORD, nextTestIp())
           .andExpect(status().isUnauthorized())
           .andExpect(jsonPath("$.status").value(401))
           .andExpect(jsonPath("$.message")

@@ -15,6 +15,7 @@ import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -62,6 +63,9 @@ class PasswordChangeIntegrationTests {
   private UserRepository userRepository;
 
   @Autowired
+  private UserTestCleaner userTestCleaner;
+
+  @Autowired
   private UserService userService;
 
   @Autowired
@@ -76,7 +80,7 @@ class PasswordChangeIntegrationTests {
   @BeforeEach
   void setUp() {
     ledgerTestCleaner.deleteAllTransactions();
-    userRepository.deleteAll();
+    userTestCleaner.deleteHumanUsers();
 
     User user = userRepository.save(
         UserTestFactory.userBuilder("pwd")

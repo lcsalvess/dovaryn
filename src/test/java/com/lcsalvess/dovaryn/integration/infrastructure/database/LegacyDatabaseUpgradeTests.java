@@ -84,7 +84,7 @@ class LegacyDatabaseUpgradeTests {
 
   private static final int LEGACY_BASELINE = 19;
 
-  private static final int FINAL_VERSION = 35;
+  private static final int FINAL_VERSION = 36;
 
   private static final long PSQL_TIMEOUT_SECONDS = 120;
 
@@ -135,6 +135,7 @@ class LegacyDatabaseUpgradeTests {
       "transactions_reject_change()",
       "validate_user_identity_before_insert()",
       "prevent_user_identity_update()",
+      "protect_system_migration_identity()",
       "next_employee_id()"
   );
 
@@ -294,8 +295,13 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, 35),
           "V35 must not be applied during database preparation."
+      );
+
+      assertFalse(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V36 must not be applied during database preparation."
       );
 
       // -----------------------------------------------------------
@@ -313,8 +319,13 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, 35),
           "V35 must remain pending until the final migration phase."
+      );
+
+      assertFalse(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V36 must remain pending until the final migration phase."
       );
 
       assertEquals(
@@ -340,7 +351,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       // -----------------------------------------------------------
-      // Phase 4: apply V35 and the final afterMigrate callback.
+      // Phase 4: apply V35, V36 and the final afterMigrate callback.
       // -----------------------------------------------------------
 
       migrateFinalVersion(
@@ -349,8 +360,13 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertTrue(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, 35),
           "V35 must be successfully recorded."
+      );
+
+      assertTrue(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V36 must be successfully recorded."
       );
 
       // -----------------------------------------------------------
@@ -369,7 +385,7 @@ class LegacyDatabaseUpgradeTests {
       assertEquals(
           FINAL_VERSION,
           countSuccessfulMigrations(admin),
-          "All migrations V1-V35 must be successful."
+          "All migrations V1-V36 must be successful."
       );
 
       assertNull(
@@ -388,6 +404,8 @@ class LegacyDatabaseUpgradeTests {
           admin,
           legacyAuditEvent
       );
+
+      assertSystemMigrationIdentityWasHardened(admin);
 
       // -----------------------------------------------------------
       // Phase 6: verify final ownership and privileges.
@@ -654,6 +672,126 @@ class LegacyDatabaseUpgradeTests {
     );
   }
 
+  private static void assertSystemMigrationIdentityWasHardened(
+      Connection connection
+  ) throws SQLException {
+
+    String userSql =
+        """
+        SELECT
+            username,
+            email,
+            password,
+            user_type,
+            role,
+            active
+        FROM dovaryn_core.users
+        WHERE LOWER(BTRIM(username)) = 'system_migration'
+        """;
+
+    try (Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(userSql)) {
+
+      assertTrue(
+          resultSet.next(),
+          "The system_migration technical user must exist after V36."
+      );
+
+      assertEquals(
+          "system_migration",
+          resultSet.getString("username"),
+          "The technical username must be canonical."
+      );
+
+      assertEquals(
+          "system-migration@internal.invalid",
+          resultSet.getString("email"),
+          "The technical email must use the reserved internal address."
+      );
+
+      assertNull(
+          resultSet.getString("password"),
+          "The SYSTEM technical user must not retain a password hash."
+      );
+
+      assertEquals(
+          "SYSTEM",
+          resultSet.getString("user_type"),
+          "The technical user must remain a SYSTEM identity."
+      );
+
+      assertEquals(
+          "EMPLOYEE",
+          resultSet.getString("role"),
+          "The technical user must retain the EMPLOYEE role."
+      );
+
+      assertFalse(
+          resultSet.getBoolean("active"),
+          "The technical user must remain inactive."
+      );
+
+      assertFalse(
+          resultSet.next(),
+          "There must be exactly one system_migration identity."
+      );
+    }
+
+    String constraintsSql =
+        """
+        SELECT COUNT(*)
+        FROM pg_catalog.pg_constraint
+        WHERE conrelid = pg_catalog.to_regclass('dovaryn_core.users')
+          AND contype = 'c'
+          AND convalidated
+          AND conname IN (
+              'ck_users_password_by_type',
+              'ck_users_system_migration_identity',
+              'ck_users_reserved_system_migration_email',
+              'ck_users_system_migration_inactive'
+          )
+        """;
+
+    try (Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(constraintsSql)) {
+
+      assertTrue(resultSet.next());
+
+      assertEquals(
+          4,
+          resultSet.getInt(1),
+          "All three V36 constraints and the V11 inactivity constraint "
+              + "must exist and be validated."
+      );
+    }
+
+    String triggerSql =
+        """
+        SELECT COUNT(*)
+        FROM pg_catalog.pg_trigger
+        WHERE tgrelid = pg_catalog.to_regclass('dovaryn_core.users')
+          AND tgname = 'trg_users_guard_system_migration_identity'
+          AND tgfoid = pg_catalog.to_regprocedure(
+              'dovaryn_core.protect_system_migration_identity()'
+          )
+          AND NOT tgisinternal
+          AND tgenabled = 'O'
+        """;
+
+    try (Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(triggerSql)) {
+
+      assertTrue(resultSet.next());
+
+      assertEquals(
+          1,
+          resultSet.getInt(1),
+          "The system migration identity protection trigger must exist "
+              + "and be enabled."
+      );
+    }
+  }
+
   private static AuditEventSnapshot readAuditEventSnapshot(
       Connection connection,
       String schema,
@@ -860,7 +998,7 @@ class LegacyDatabaseUpgradeTests {
             "filesystem:database/migration",
             "filesystem:database/callback"
         )
-        .target(MigrationVersion.fromVersion("35"))
+        .target(MigrationVersion.fromVersion("36"))
         .skipDefaultCallbacks(false)
         .load()
         .migrate();
@@ -1011,7 +1149,7 @@ class LegacyDatabaseUpgradeTests {
 
       assertNull(
           functionOwnerOrNull(connection, "public." + function),
-          () -> "Legacy function still exists in public: " + function
+          () -> "Function must not exist in public: " + function
       );
     }
   }
