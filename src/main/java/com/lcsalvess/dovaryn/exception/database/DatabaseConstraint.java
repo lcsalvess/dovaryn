@@ -12,6 +12,8 @@ import org.postgresql.util.PSQLException;
 public enum DatabaseConstraint {
 
   SYSTEM_MIGRATION_USER_INACTIVE("ck_users_system_migration_inactive"),
+  SYSTEM_MIGRATION_IDENTITY("ck_users_system_migration_identity"),
+  SYSTEM_MIGRATION_EMAIL_RESERVED("ck_users_reserved_system_migration_email"),
   USER_USERNAME_RESERVED("ck_users_username_not_system"),
   USER_USERNAME_UNIQUE("uk_users_username"),
   USER_EMAIL_UNIQUE("uk_users_email"),

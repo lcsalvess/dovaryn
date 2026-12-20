@@ -29,6 +29,7 @@ import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.IdempotencyService;
 import com.lcsalvess.dovaryn.support.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -87,6 +88,9 @@ class IdempotencyIntegrationTests {
   private UserRepository userRepository;
 
   @Autowired
+  private UserTestCleaner userTestCleaner;
+
+  @Autowired
   private AccountNumberGenerator accountNumberGenerator;
 
   @Autowired
@@ -108,7 +112,7 @@ class IdempotencyIntegrationTests {
     accountRepository.deleteAll();
     clientRepository.deleteAll();
     addressRepository.deleteAll();
-    userRepository.deleteAll();
+    userTestCleaner.deleteHumanUsers();
 
     testUser = createUser();
 
@@ -196,10 +200,10 @@ class IdempotencyIntegrationTests {
       UUID idempotencyKey = UUID.randomUUID();
 
       TransferRequestDto firstRequest =
-          transfer(source, destination, "100.00");
+          transfer(source, destination);
 
       TransferRequestDto retryRequest =
-          transfer(source, destination, "100.00");
+          transfer(source, destination);
 
       TransactionResponseDto firstResponse =
           idempotencyService.transfer(
@@ -645,15 +649,14 @@ class IdempotencyIntegrationTests {
 
   private TransferRequestDto transfer(
       Account source,
-      Account destination,
-      String amount
+      Account destination
   ) {
     return new TransferRequestDto(
         source.getAccountNumber(),
         source.getDigit(),
         destination.getAccountNumber(),
         destination.getDigit(),
-        new BigDecimal(amount)
+        new BigDecimal("100.00")
     );
   }
 

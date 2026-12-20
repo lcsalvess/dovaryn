@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Objects;
 import org.hibernate.annotations.DynamicUpdate;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -63,7 +64,8 @@ public class User implements UserDetails {
   @Column(nullable = false)
   private String email;
 
-  @Column(nullable = false)
+  @Column
+  @Nullable
   private String password;
 
   @Enumerated(EnumType.STRING)
@@ -126,22 +128,22 @@ public class User implements UserDetails {
    * username, and email, and initializes the user's credentials and role.
    *
    * @param employeeId the employee identifier
-   * @param fullName the user's full name
-   * @param username the user's login name
-   * @param email the user's email address
-   * @param password the user's encoded password
-   * @param role the role assigned to the user
+   * @param fullName   the user's full name
+   * @param username   the user's login name
+   * @param email      the user's email address
+   * @param password   the user's encoded password
+   * @param role       the role assigned to the user
    * @return the newly created human user
    * @throws IllegalArgumentException if the employee identifier or normalized
-   *     identity information is invalid
-   * @throws NullPointerException if the password or role is null
+   *                                  identity information is invalid
+   * @throws NullPointerException     if the password or role is null
    */
   public static User createHuman(
       String employeeId,
       String fullName,
       String username,
       String email,
-      String password,
+      @NonNull String password,
       Role role
   ) {
     validateEmployeeId(employeeId);
@@ -175,7 +177,7 @@ public class User implements UserDetails {
       String normalizedFullName,
       String normalizedUsername,
       String normalizedEmail,
-      String password,
+      @NonNull String password,
       Role role
   ) {
     this.employeeId = employeeId;
@@ -251,13 +253,17 @@ public class User implements UserDetails {
   /**
    * Updates the user's encoded password and invalidates previously issued JWTs.
    *
-   * <p>Increments the token version, requiring the user to authenticate
-   * again using the new password.
+   * <p>Increments the token version, requiring the user to authenticate again
+   * using the new password.
    *
    * @param encodedPassword the new encoded password
+   * @throws NullPointerException if the encoded password is null
    */
-  public void changePassword(String encodedPassword) {
-    this.password = encodedPassword;
+  public void changePassword(@NonNull String encodedPassword) {
+    this.password = Objects.requireNonNull(
+        encodedPassword,
+        "Encoded password is required."
+    );
     invalidateTokens();
   }
 
@@ -315,7 +321,7 @@ public class User implements UserDetails {
   }
 
   @Override
-  public String getPassword() {
+  public @Nullable String getPassword() {
     return password;
   }
 

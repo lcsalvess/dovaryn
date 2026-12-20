@@ -77,11 +77,13 @@ class LeastPrivilegeSmokeTests {
   );
 
   private static final List<String> DEDICATED_SCHEMA_FUNCTIONS = List.of(
+      "trim_java(text)",
       "next_employee_id()",
       "audit_events_reject_change()",
       "transactions_reject_change()",
       "validate_user_identity_before_insert()",
-      "prevent_user_identity_update()"
+      "prevent_user_identity_update()",
+      "protect_system_migration_identity()"
   );
 
   private static TestCredentials credentials;
@@ -276,18 +278,29 @@ class LeastPrivilegeSmokeTests {
   }
 
   @Test
-  @DisplayName("Runtime can execute only the explicitly granted employee ID function")
-  void shouldRestrictTriggerFunctionExecution() throws SQLException {
+  @DisplayName("Runtime can execute only explicitly granted application functions")
+  void shouldRestrictFunctionExecution() throws SQLException {
+    assertTrue(
+        appCanExecuteFunction(CORE_SCHEMA + ".next_employee_id()"),
+        "Runtime role must be able to execute next_employee_id()."
+    );
+
+    assertTrue(
+        appCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
+        "Runtime role must be able to execute trim_java(TEXT)."
+    );
+
+    assertFalse(
+        publicHasTrimJavaExecutePrivilege(),
+        "PUBLIC must not have EXECUTE on trim_java(TEXT)."
+    );
+
     List<String> triggerFunctions = List.of(
         CORE_SCHEMA + ".audit_events_reject_change()",
         CORE_SCHEMA + ".transactions_reject_change()",
         CORE_SCHEMA + ".validate_user_identity_before_insert()",
-        CORE_SCHEMA + ".prevent_user_identity_update()"
-    );
-
-    assertTrue(
-        appCanExecuteFunction(CORE_SCHEMA + ".next_employee_id()"),
-        "Runtime role must be able to execute next_employee_id()."
+        CORE_SCHEMA + ".prevent_user_identity_update()",
+        CORE_SCHEMA + ".protect_system_migration_identity()"
     );
 
     for (String function : triggerFunctions) {
@@ -295,6 +308,64 @@ class LeastPrivilegeSmokeTests {
           appCanExecuteFunction(function),
           () -> "Runtime role must not directly execute trigger function: " + function
       );
+    }
+  }
+
+  @Test
+  @DisplayName("Java-compatible trim removes boundary characters U+0001 through U+0020")
+  void shouldMatchJavaTrimBehavior() throws SQLException {
+    String sql =
+        """
+        WITH boundary_chars AS (
+            SELECT
+                string_agg(
+                    chr(code_point),
+                    '' ORDER BY code_point
+                ) AS leading_chars,
+                string_agg(
+                    chr(code_point),
+                    '' ORDER BY code_point DESC
+                ) AS trailing_chars
+            FROM generate_series(1, 32) AS code_points(code_point)
+        )
+        SELECT
+            dovaryn_core.trim_java(
+                leading_chars || 'value' || trailing_chars
+            ),
+            dovaryn_core.trim_java(
+                'left' || chr(9) || 'right'
+            ),
+            dovaryn_core.trim_java(
+                chr(33) || 'value' || chr(33)
+            )
+        FROM boundary_chars
+        """;
+
+    try (Connection connection = openAppConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+
+      assertTrue(resultSet.next());
+
+      assertEquals(
+          "value",
+          resultSet.getString(1),
+          "All boundary characters U+0001 through U+0020 must be removed."
+      );
+
+      assertEquals(
+          "left\tright",
+          resultSet.getString(2),
+          "Whitespace inside the string must be preserved."
+      );
+
+      assertEquals(
+          "!value!",
+          resultSet.getString(3),
+          "Characters above U+0020 must not be removed."
+      );
+
+      assertFalse(resultSet.next());
     }
   }
 
@@ -375,6 +446,9 @@ class LeastPrivilegeSmokeTests {
 
         // Employee ID generation: function execution is permitted.
         "SELECT dovaryn_core.next_employee_id()",
+
+        // Username normalization helper: function execution is permitted.
+        "SELECT dovaryn_core.trim_java('  privilege-probe  ')",
 
         // Audit query snapshots: permitted DELETE operations
         "DELETE FROM dovaryn_core.audit_event_query_snapshots WHERE false",
@@ -617,6 +691,16 @@ class LeastPrivilegeSmokeTests {
         "The callback must revoke unexpected EXECUTE privileges on trigger functions."
     );
 
+    assertTrue(
+        appCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
+        "The callback must preserve the required runtime EXECUTE grant on trim_java(TEXT)."
+    );
+
+    assertFalse(
+        publicHasTrimJavaExecutePrivilege(),
+        "The callback must revoke unexpected EXECUTE privileges granted to PUBLIC."
+    );
+
     assertFalse(
         migratorCanCreateInPublic(),
         "The callback must keep public closed after subsequent migrations."
@@ -809,6 +893,11 @@ class LeastPrivilegeSmokeTests {
         "GRANT EXECUTE ON FUNCTION " + CORE_SCHEMA
             + ".audit_events_reject_change() TO " + quotedAppUser
     );
+
+    statement.execute(
+        "GRANT EXECUTE ON FUNCTION " + CORE_SCHEMA
+            + ".trim_java(TEXT) TO PUBLIC"
+    );
   }
 
   private static String quoteIdentifier(String identifier) {
@@ -914,6 +1003,44 @@ class LeastPrivilegeSmokeTests {
         assertTrue(resultSet.next());
         return resultSet.getBoolean(1);
       }
+    }
+  }
+
+  /**
+   * Checks whether PostgreSQL PUBLIC has EXECUTE
+   * on the trim_java(TEXT) function.
+   *
+   * <p>PUBLIC is represented by grantee OID zero in the function ACL.
+   * When {@code proacl} is null, PostgreSQL's default function ACL is used.
+   */
+  private static boolean publicHasTrimJavaExecutePrivilege()
+      throws SQLException {
+
+    String sql =
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_proc AS p
+            CROSS JOIN LATERAL pg_catalog.aclexplode(
+                COALESCE(
+                    p.proacl,
+                    pg_catalog.acldefault('f', p.proowner)
+                )
+            ) AS acl
+            WHERE p.oid = pg_catalog.to_regprocedure(
+                'dovaryn_core.trim_java(text)'
+            )
+              AND acl.grantee = 0
+              AND acl.privilege_type = 'EXECUTE'
+        )
+        """;
+
+    try (Connection connection = openMigratorConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+
+      assertTrue(resultSet.next());
+      return resultSet.getBoolean(1);
     }
   }
 

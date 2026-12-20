@@ -10,6 +10,7 @@ import com.lcsalvess.dovaryn.exception.user.LastAdminCannotBeDeactivatedExceptio
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +46,9 @@ class UserDeactivationConcurrencyTests {
   private UserRepository userRepository;
 
   @Autowired
+  private UserTestCleaner userTestCleaner;
+
+  @Autowired
   private UserService userService;
 
   @Autowired
@@ -53,7 +57,7 @@ class UserDeactivationConcurrencyTests {
   @BeforeEach
   void setUp() {
     ledgerTestCleaner.deleteAllTransactions();
-    userRepository.deleteAll();
+    userTestCleaner.deleteHumanUsers();
   }
 
   @Nested

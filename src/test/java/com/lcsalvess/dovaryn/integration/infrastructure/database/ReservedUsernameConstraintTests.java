@@ -30,8 +30,17 @@ class ReservedUsernameConstraintTests {
   private JdbcTemplate jdbcTemplate;
 
   @ParameterizedTest(name = "\"{0}\"")
-  @ValueSource(strings = {"system", "SYSTEM", "System", " system "})
-  @DisplayName("Database should reject the reserved username regardless of case and spaces")
+  @ValueSource(strings = {
+      "system",
+      "SYSTEM",
+      "System",
+      " system ",
+      "\tsystem",
+      "system\n"
+  })
+  @DisplayName(
+      "Database should reject the reserved username regardless of case and boundary whitespace"
+  )
   void shouldRejectReservedUsername(String username) {
     DataIntegrityViolationException exception = assertThrows(
         DataIntegrityViolationException.class,
@@ -45,7 +54,13 @@ class ReservedUsernameConstraintTests {
   }
 
   @ParameterizedTest(name = "\"{0}\"")
-  @ValueSource(strings = {"systems", "system1", "system-admin", "my.system", "admin"})
+  @ValueSource(strings = {
+      "systems",
+      "system1",
+      "system-admin",
+      "my.system",
+      "admin"
+  })
   @DisplayName("Database should accept usernames that only contain the reserved name")
   void shouldAcceptUsernamesThatOnlyContainTheReservedName(String username) {
     assertDoesNotThrow(() -> insertUser(username));

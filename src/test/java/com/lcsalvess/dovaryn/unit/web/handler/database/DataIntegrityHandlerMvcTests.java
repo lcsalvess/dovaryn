@@ -96,6 +96,14 @@ class DataIntegrityHandlerMvcTests extends HandlerTestSupport {
               ApiErrorMessages.RESERVED_USERNAME
           ),
           Arguments.of(
+              DatabaseConstraint.SYSTEM_MIGRATION_IDENTITY,
+              ApiErrorMessages.RESERVED_USERNAME
+          ),
+          Arguments.of(
+              DatabaseConstraint.SYSTEM_MIGRATION_EMAIL_RESERVED,
+              ApiErrorMessages.USER_EMAIL_ALREADY_EXISTS
+          ),
+          Arguments.of(
               DatabaseConstraint.ACCOUNT_CLIENT_TYPE_ACTIVE_UNIQUE,
               ApiErrorMessages.ACTIVE_ACCOUNT_ALREADY_EXISTS
           ),

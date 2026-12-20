@@ -1,5 +1,7 @@
 package com.lcsalvess.dovaryn.web.handler.database;
 
+import static java.util.Map.entry;
+
 import com.lcsalvess.dovaryn.dto.response.exception.ApiErrorResponse;
 import com.lcsalvess.dovaryn.exception.database.DatabaseConstraint;
 import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
@@ -30,30 +32,47 @@ public class DataIntegrityExceptionHandler {
       LoggerFactory.getLogger(DataIntegrityExceptionHandler.class);
 
   private static final Map<DatabaseConstraint, String> CONSTRAINT_ERROR_MESSAGES =
-      Map.of(
-          DatabaseConstraint.CLIENT_EMAIL_UNIQUE,
-          ApiErrorMessages.CLIENT_EMAIL_ALREADY_EXISTS,
-
-          DatabaseConstraint.CLIENT_CPF_UNIQUE,
-          ApiErrorMessages.CLIENT_CPF_ALREADY_EXISTS,
-
-          DatabaseConstraint.ACCOUNT_CLIENT_TYPE_ACTIVE_UNIQUE,
-          ApiErrorMessages.ACTIVE_ACCOUNT_ALREADY_EXISTS,
-
-          DatabaseConstraint.ACCOUNT_BALANCE_MAX,
-          ApiErrorMessages.BALANCE_LIMIT_EXCEEDED,
-
-          DatabaseConstraint.USER_USERNAME_UNIQUE,
-          ApiErrorMessages.USERNAME_ALREADY_EXISTS,
-
-          DatabaseConstraint.USER_EMAIL_UNIQUE,
-          ApiErrorMessages.USER_EMAIL_ALREADY_EXISTS,
-
-          DatabaseConstraint.SYSTEM_MIGRATION_USER_INACTIVE,
-          ApiErrorMessages.SYSTEM_USER_CANNOT_BE_REACTIVATED,
-
-          DatabaseConstraint.USER_USERNAME_RESERVED,
-          ApiErrorMessages.RESERVED_USERNAME
+      Map.ofEntries(
+          entry(
+              DatabaseConstraint.CLIENT_EMAIL_UNIQUE,
+              ApiErrorMessages.CLIENT_EMAIL_ALREADY_EXISTS
+          ),
+          entry(
+              DatabaseConstraint.CLIENT_CPF_UNIQUE,
+              ApiErrorMessages.CLIENT_CPF_ALREADY_EXISTS
+          ),
+          entry(
+              DatabaseConstraint.ACCOUNT_CLIENT_TYPE_ACTIVE_UNIQUE,
+              ApiErrorMessages.ACTIVE_ACCOUNT_ALREADY_EXISTS
+          ),
+          entry(
+              DatabaseConstraint.ACCOUNT_BALANCE_MAX,
+              ApiErrorMessages.BALANCE_LIMIT_EXCEEDED
+          ),
+          entry(
+              DatabaseConstraint.USER_USERNAME_UNIQUE,
+              ApiErrorMessages.USERNAME_ALREADY_EXISTS
+          ),
+          entry(
+              DatabaseConstraint.USER_EMAIL_UNIQUE,
+              ApiErrorMessages.USER_EMAIL_ALREADY_EXISTS
+          ),
+          entry(
+              DatabaseConstraint.SYSTEM_MIGRATION_USER_INACTIVE,
+              ApiErrorMessages.SYSTEM_USER_CANNOT_BE_REACTIVATED
+          ),
+          entry(
+              DatabaseConstraint.USER_USERNAME_RESERVED,
+              ApiErrorMessages.RESERVED_USERNAME
+          ),
+          entry(
+              DatabaseConstraint.SYSTEM_MIGRATION_IDENTITY,
+              ApiErrorMessages.RESERVED_USERNAME
+          ),
+          entry(
+              DatabaseConstraint.SYSTEM_MIGRATION_EMAIL_RESERVED,
+              ApiErrorMessages.USER_EMAIL_ALREADY_EXISTS
+          )
       );
 
   private final Clock clock;

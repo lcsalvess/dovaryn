@@ -101,6 +101,8 @@ For the package structure, request flow, and architectural details, see the [Arc
 - **Versioned database schema** managed by Flyway migrations, executed independently of the API runtime, and validated by Hibernate at application startup.
 - **PostgreSQL schema separation**: application objects and Flyway migration history reside in the dedicated `dovaryn_core` schema. The `public` schema is retained for compatibility with historical migrations, while `dovaryn_admin` contains restricted administrative helper functions.
 - **Database privilege separation**: separate PostgreSQL roles for application runtime (`dovaryn_api`), Flyway migrations (`dovaryn_migrator`), and isolated tests (`dovaryn_tester`). Runtime access is limited to explicitly granted tables, columns, sequences, and functions; the runtime role does not own application objects or create schemas.
+- **Credential policy by user type**: `HUMAN` users must have a password, while `SYSTEM` users must not. The reserved `system_migration` identity is passwordless, inactive, and cannot authenticate.
+- **Technical identity protection**: database constraints enforce the canonical `system_migration` username and reserve its internal e-mail address; a database trigger protects its immutable identity fields, prevents reactivation, and rejects deletion.
 - **Input validation** using Bean Validation, with custom constraints for CPF, account number, check digit, password complexity, password byte length, and reserved usernames.
 - **Strict JSON input types**: text fields reject numbers and booleans, and monetary amounts reject strings.
 - **Pagination, sorting, and filtering** on list endpoints, with a whitelist of sortable fields per endpoint, a maximum page size of 100, and the `id` as tie-breaker for a stable order.
@@ -154,7 +156,7 @@ Dovaryn uses PostgreSQL for persistence and Flyway for versioned schema migratio
 
 Migration files are maintained outside the application resources in `database/migration`. SQL callbacks are organized in `database/migration` and `database/callback`.
 
-Application tables, sequences, and functions reside in the dedicated `dovaryn_core` schema. Flyway migration history is also maintained there. Migration V35 moves application objects from the legacy `public` schema into `dovaryn_core`, while `public` remains available for compatibility with historical migrations.
+Application tables, sequences, and functions reside in the dedicated `dovaryn_core` schema. Flyway migration history is also maintained there. Migration V35 moves application objects from the legacy `public` schema into `dovaryn_core`, while `public` remains available for compatibility with historical migrations. Migration V36 hardens the `system_migration` technical identity and enforces the database credential policy by user type, including constraints and a trigger that protect the reserved identity.
 
 The restricted `dovaryn_admin` schema contains administrative helper functions used during database provisioning and migration.
 
