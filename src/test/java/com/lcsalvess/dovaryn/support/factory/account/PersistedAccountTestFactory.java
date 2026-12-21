@@ -134,14 +134,6 @@ public class PersistedAccountTestFactory {
         "Initial balance must not be null."
     );
 
-    if (initialBalance.signum() < 0) {
-      throw new IllegalArgumentException(
-          "An initial account balance cannot be negative."
-      );
-    }
-
-    if (initialBalance.signum() > 0) {
-      account.credit(initialBalance);
-    }
+    AccountTestSupport.initializeBalance(account, initialBalance);
   }
 }
