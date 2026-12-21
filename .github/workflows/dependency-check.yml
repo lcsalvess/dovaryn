@@ -154,7 +154,7 @@ jobs:
     name: Dependency-Check (Trusted)
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
 
     concurrency:
       group: dovaryn-maven-central
