@@ -130,13 +130,7 @@ public final class AccountTestFactory {
       withPersistedId(account, id);
     }
 
-    if (initialBalance.signum() > 0) {
-      account.credit(initialBalance);
-    } else if (initialBalance.signum() < 0) {
-      throw new IllegalArgumentException(
-          "An initial account balance cannot be negative."
-      );
-    }
+    AccountTestSupport.initializeBalance(account, initialBalance);
 
     return account;
   }
