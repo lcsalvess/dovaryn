@@ -22,7 +22,7 @@ The project explores software engineering practices through the development of a
 | Technology           | Version | Description                                                                    |
 | -------------------- | ------- | ------------------------------------------------------------------------------ |
 | Java                 | 21      | Programming language                                                           |
-| Spring Boot          | 4.2.0   | Backend framework                                                              |
+| Spring Boot          | 4.2.1   | Backend framework                                                              |
 | Spring Web MVC       | —       | REST API development                                                           |
 | Spring RestClient    | —       | HTTP communication with external APIs                                          |
 | Bean Validation      | —       | Request and parameter validation                                               |
