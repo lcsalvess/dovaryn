@@ -154,7 +154,7 @@ jobs:
     name: Dependency-Check (Trusted)
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
 
     concurrency:
       group: dovaryn-maven-central
@@ -191,14 +191,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.dependency-check-data
-          key: ${{ runner.os }}-odc-13.0.0-${{ steps.cache-date.outputs.date }}
+          key: ${{ runner.os }}-odc-13.1.0-${{ steps.cache-date.outputs.date }}
           restore-keys: |
-            ${{ runner.os }}-odc-13.0.0-
+            ${{ runner.os }}-odc-13.1.0-
 
       - name: Run Analysis
         run: >-
           ./mvnw --batch-mode --no-transfer-progress
-          org.owasp:dependency-check-maven:13.0.0:check
+          org.owasp:dependency-check-maven:13.1.0:check
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
           SONATYPE_GUIDE_PAT: ${{ secrets.SONATYPE_GUIDE_PAT }}
