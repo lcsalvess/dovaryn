@@ -26,8 +26,6 @@ import com.lcsalvess.dovaryn.repository.ClientRepository;
 import com.lcsalvess.dovaryn.repository.TransactionRepository;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.account.AccountService;
-import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
-import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
 import com.lcsalvess.dovaryn.service.client.ClientService;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.security.authentication.PasswordChangeService;
@@ -35,7 +33,9 @@ import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldService;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.service.user.generator.EmployeeIdGenerator;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
 import com.lcsalvess.dovaryn.support.security.PasswordTestSupport;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -44,7 +44,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -179,7 +178,7 @@ class RuntimePrivilegesEndToEndTests {
   private ClientService clientService;
 
   @Autowired
-  private AccountNumberGenerator accountNumberGenerator;
+  private PersistedAccountTestFactory accountTestFactory;
 
   @Autowired
   private EmployeeIdGenerator employeeIdGenerator;
@@ -430,20 +429,20 @@ class RuntimePrivilegesEndToEndTests {
         status -> addressRepository.findById(addressId)
             .orElseThrow()
             .updateFrom(
-                "Rua Atualizada",
-                "99",
+                "Praça Floriano",
+                "100",
                 "Apto 2",
-                "Bairro Novo",
-                "Suzano",
+                "Centro",
+                "Rio de Janeiro",
                 State.RJ,
-                "20000000"
+                "20031050"
             )
     );
 
     Address reloaded = addressRepository.findById(addressId).orElseThrow();
 
-    assertEquals("Rua Atualizada", reloaded.getStreetName());
-    assertEquals("Suzano", reloaded.getCity());
+    assertEquals("Praça Floriano", reloaded.getStreetName());
+    assertEquals("Rio de Janeiro", reloaded.getCity());
     assertEquals(State.RJ, reloaded.getState());
   }
 
@@ -502,54 +501,34 @@ class RuntimePrivilegesEndToEndTests {
     String id = shortId();
 
     Address address = new Address(
-        "Rua E2E",
-        "1",
+        "Avenida Senador Teotônio Vilela",
+        "261",
         null,
-        "Centro",
-        "Mogi das Cruzes",
+        "Interlagos",
+        "São Paulo",
         State.SP,
-        "08700000"
+        "04801010"
     );
 
-    Client client = new Client(
-        "Cliente E2E " + id,
-        String.format(
-            "%011d",
-            ThreadLocalRandom.current().nextLong(100_000_000_000L)
-        ),
-        "e2e-client-" + id + "@test.com",
-        "11999999999",
-        address
-    );
+    Client client = ClientTestFactory.clientBuilder("e2e")
+        .withName("Client E2E " + id)
+        .withPhoneNumber("11999999999")
+        .withAddress(address)
+        .build();
 
     return clientRepository.saveAndFlush(client);
   }
 
   private CheckingAccount createCheckingAccount() {
-    GeneratedAccountNumber generated = accountNumberGenerator.generate();
-
-    CheckingAccount account = new CheckingAccount(
-        createClient(),
-        generated.number(),
-        generated.digit()
-    );
-
-    return accountRepository.saveAndFlush(account);
+    return accountTestFactory.createCheckingAccount(createClient());
   }
 
   private SavingsAccount createSavingsAccount(LocalDate initialYieldDate) {
-    GeneratedAccountNumber generated = accountNumberGenerator.generate();
-
-    SavingsAccount account = SavingsAccount.create(
+    return accountTestFactory.createSavingsAccountWithBalance(
         createClient(),
-        generated.number(),
-        generated.digit(),
-        initialYieldDate
+        initialYieldDate,
+        INITIAL_SAVINGS_BALANCE
     );
-
-    account.credit(INITIAL_SAVINGS_BALANCE);
-
-    return accountRepository.saveAndFlush(account);
   }
 
   private AccountOperationRequestDto operation(

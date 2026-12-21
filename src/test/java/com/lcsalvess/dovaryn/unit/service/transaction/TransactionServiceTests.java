@@ -37,6 +37,7 @@ import com.lcsalvess.dovaryn.service.account.LockedAccounts;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -423,13 +424,12 @@ public class TransactionServiceTests {
     void shouldThrowWhenTransferExceedsDestinationMaximumBalance() {
       CheckingAccount source = account();
 
-      CheckingAccount destination = checkingAccount(
+      CheckingAccount destination = AccountTestFactory.checkingAccount(
+          null,
           DESTINATION_NUMBER,
           DESTINATION_DIGIT,
           DESTINATION_ID,
-          Account.MAX_BALANCE
-              .subtract(new BigDecimal("10.00"))
-              .toPlainString()
+          Account.MAX_BALANCE.subtract(new BigDecimal("10.00"))
       );
 
       stubTransferAccountLookup(source, destination);
@@ -789,40 +789,22 @@ public class TransactionServiceTests {
   }
 
   private static CheckingAccount account() {
-    return checkingAccount(
+    return AccountTestFactory.checkingAccount(
+        null,
         ACCOUNT_NUMBER,
         ACCOUNT_DIGIT,
         ACCOUNT_ID,
-        "100.00"
+        new BigDecimal("100.00")
     );
   }
 
   private static CheckingAccount destinationAccount() {
-    return checkingAccount(
+    return AccountTestFactory.checkingAccount(
+        null,
         DESTINATION_NUMBER,
         DESTINATION_DIGIT,
         DESTINATION_ID,
-        "50.00"
+        new BigDecimal("50.00")
     );
-  }
-
-  private static CheckingAccount checkingAccount(
-      String number,
-      String digit,
-      Long id,
-      String balance
-  ) {
-    // The service does not access the account's client in these tests.
-    CheckingAccount account = new CheckingAccount(
-        null,
-        number,
-        digit
-    );
-
-    ReflectionTestUtils.setField(account, "id", id);
-
-    account.credit(new BigDecimal(balance));
-
-    return account;
   }
 }

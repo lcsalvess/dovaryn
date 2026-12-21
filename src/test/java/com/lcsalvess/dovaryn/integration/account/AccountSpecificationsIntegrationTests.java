@@ -6,15 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.lcsalvess.dovaryn.entity.account.Account;
 import com.lcsalvess.dovaryn.entity.account.AccountStatus;
 import com.lcsalvess.dovaryn.entity.account.AccountType;
-import com.lcsalvess.dovaryn.entity.account.CheckingAccount;
-import com.lcsalvess.dovaryn.entity.account.SavingsAccount;
 import com.lcsalvess.dovaryn.entity.client.Client;
 import com.lcsalvess.dovaryn.repository.AccountRepository;
 import com.lcsalvess.dovaryn.repository.ClientRepository;
 import com.lcsalvess.dovaryn.repository.specification.AccountSpecifications;
-import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
-import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
 import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Clock;
@@ -56,7 +53,7 @@ class AccountSpecificationsIntegrationTests {
   private ClientRepository clientRepository;
 
   @Autowired
-  private AccountNumberGenerator accountNumberGenerator;
+  private PersistedAccountTestFactory accountTestFactory;
 
   @Autowired
   private Clock clock;
@@ -68,7 +65,7 @@ class AccountSpecificationsIntegrationTests {
     Client clientB = persistClient();
 
     Account checkingA = persistChecking(clientA, false);
-    Account savingsA = persistSavings(clientA, false);
+    Account savingsA = persistSavings(clientA);
     persistChecking(clientB, false);
 
     Page<Account> result = find(clientA.getId(), null, null, BY_ID);
@@ -86,7 +83,7 @@ class AccountSpecificationsIntegrationTests {
     Client client = persistClient();
 
     Account checking = persistChecking(client, false);
-    persistSavings(client, false);
+    persistSavings(client);
 
     Page<Account> result = find(client.getId(), AccountType.CHECKING, null, BY_ID);
 
@@ -100,7 +97,7 @@ class AccountSpecificationsIntegrationTests {
 
     Account cancelledChecking = persistChecking(client, true);
     Account activeChecking = persistChecking(client, false);
-    Account activeSavings = persistSavings(client, false);
+    Account activeSavings = persistSavings(client);
 
     Page<Account> cancelled = find(client.getId(), null, AccountStatus.CANCELLED, BY_ID);
     Page<Account> active = find(client.getId(), null, AccountStatus.ACTIVE, BY_ID);
@@ -119,7 +116,7 @@ class AccountSpecificationsIntegrationTests {
 
     persistChecking(client, true);
     Account activeChecking = persistChecking(client, false);
-    persistSavings(client, false);
+    persistSavings(client);
 
     Page<Account> result = find(
         client.getId(),
@@ -153,7 +150,7 @@ class AccountSpecificationsIntegrationTests {
 
     persistChecking(client, true);
     persistChecking(client, false);
-    persistSavings(client, false);
+    persistSavings(client);
     persistChecking(otherClient, false);
 
     Pageable firstPage = PageRequest.of(0, 2, Sort.by("id").ascending());
@@ -174,7 +171,7 @@ class AccountSpecificationsIntegrationTests {
     Client client = persistClient();
 
     persistChecking(client, false);
-    persistSavings(client, false);
+    persistSavings(client);
 
     Pageable sortedByTypeDescending = PageRequest.of(
         0,
@@ -216,35 +213,17 @@ class AccountSpecificationsIntegrationTests {
   }
 
   private Account persistChecking(Client client, boolean cancelled) {
-    GeneratedAccountNumber generated = accountNumberGenerator.generate();
-
-    CheckingAccount account = new CheckingAccount(
-        client,
-        generated.number(),
-        generated.digit()
-    );
-
     if (cancelled) {
-      account.cancel();
+      return accountTestFactory.createCancelledCheckingAccount(client);
     }
 
-    return accountRepository.saveAndFlush(account);
+    return accountTestFactory.createCheckingAccount(client);
   }
 
-  private Account persistSavings(Client client, boolean cancelled) {
-    GeneratedAccountNumber generated = accountNumberGenerator.generate();
-
-    SavingsAccount account = SavingsAccount.create(
+  private Account persistSavings(Client client) {
+    return accountTestFactory.createSavingsAccount(
         client,
-        generated.number(),
-        generated.digit(),
         LocalDate.now(clock)
     );
-
-    if (cancelled) {
-      account.cancel();
-    }
-
-    return accountRepository.saveAndFlush(account);
   }
 }

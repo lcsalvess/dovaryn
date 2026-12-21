@@ -24,6 +24,7 @@ import com.lcsalvess.dovaryn.service.transaction.yield.metrics.YieldProcessingMe
 import com.lcsalvess.dovaryn.service.transaction.yield.processing.DailyYieldAccountProcessor;
 import com.lcsalvess.dovaryn.service.transaction.yield.processing.DailyYieldRunFinalizer;
 import com.lcsalvess.dovaryn.service.transaction.yield.processing.DailyYieldScheduler;
+import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -39,7 +40,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Provides shared fixtures and utilities for daily yield processing tests.
@@ -347,15 +347,12 @@ public abstract class YieldSchedulerTestSupport {
       String accountNumber,
       String digit
   ) {
-    SavingsAccount account = SavingsAccount.create(
+    return AccountTestFactory.savingsAccount(
         null,
         accountNumber,
         digit,
-        TODAY.minusDays(1)
+        TODAY.minusDays(1),
+        id
     );
-
-    ReflectionTestUtils.setField(account, "id", id);
-
-    return account;
   }
 }

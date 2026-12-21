@@ -22,8 +22,6 @@ import com.lcsalvess.dovaryn.repository.AddressRepository;
 import com.lcsalvess.dovaryn.repository.ClientRepository;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.repository.idempotency.IdempotencyRepository;
-import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
-import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.IdempotencyService;
@@ -32,6 +30,7 @@ import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
 import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
@@ -94,7 +93,7 @@ class IdempotencyIntegrationTests {
   private UserTestCleaner userTestCleaner;
 
   @Autowired
-  private AccountNumberGenerator accountNumberGenerator;
+  private PersistedAccountTestFactory accountTestFactory;
 
   @Autowired
   private JdbcTemplate jdbcTemplate;
@@ -567,27 +566,10 @@ class IdempotencyIntegrationTests {
   }
 
   private CheckingAccount createCheckingAccount(String initialBalance) {
-    Client client = createClient();
-
-    GeneratedAccountNumber generated =
-        accountNumberGenerator.generate();
-
-    CheckingAccount account = new CheckingAccount(
-        client,
-        generated.number(),
-        generated.digit()
+    return accountTestFactory.createCheckingAccountWithBalance(
+        createClient(),
+        new BigDecimal(initialBalance)
     );
-
-    BigDecimal balance = new BigDecimal(initialBalance);
-    if (balance.signum() > 0) {
-      account.credit(balance);
-    } else if (balance.signum() < 0) {
-      throw new IllegalArgumentException(
-          "An initial account balance cannot be negative."
-      );
-    }
-
-    return accountRepository.saveAndFlush(account);
   }
 
   private Client createClient() {

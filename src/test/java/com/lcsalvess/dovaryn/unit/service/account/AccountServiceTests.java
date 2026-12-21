@@ -42,6 +42,7 @@ import com.lcsalvess.dovaryn.service.client.ClientService;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
@@ -639,10 +640,12 @@ public class AccountServiceTests {
     @MethodSource(PROVIDER + "accountsWithBalance")
     @DisplayName("Should throw when account has balance")
     void shouldThrowWhenAccountHasBalance(String scenario, BigDecimal balance) {
-      Account account = checkingAccount();
       // This includes a negative-balance fixture to prove the service rejects every
       // non-zero balance. Such a state is not reachable through domain methods.
-      ReflectionTestUtils.setField(account, "balance", balance);
+      Account account = AccountTestFactory.withPersistedBalance(
+          checkingAccount(),
+          balance
+      );
       stubAccountLookupForUpdate(account);
 
       assertThrowsWithMessage(
@@ -661,10 +664,12 @@ public class AccountServiceTests {
     @MethodSource(PROVIDER + "cancelledAccountBalances")
     @DisplayName("Should throw when account is not active")
     void shouldThrowWhenAccountIsNotActive(String scenario, BigDecimal balance) {
-      Account account = checkingAccount();
       // Simulate a pre-existing inconsistent row to verify validation precedence:
       // inactivity must be reported before the balance check.
-      ReflectionTestUtils.setField(account, "balance", balance);
+      Account account = AccountTestFactory.withPersistedBalance(
+          checkingAccount(),
+          balance
+      );
       ReflectionTestUtils.setField(account, "status", AccountStatus.CANCELLED);
       stubAccountLookupForUpdate(account);
 
@@ -812,7 +817,10 @@ public class AccountServiceTests {
         Arguments.of("savings account", savingsAccount()),
         Arguments.of(
             "checking account with balance 0.00",
-            withBalance(checkingAccount(), "0.00")
+            AccountTestFactory.withPersistedBalance(
+                checkingAccount(),
+                new BigDecimal("0.00")
+            )
         )
     );
   }
@@ -934,22 +942,22 @@ public class AccountServiceTests {
   }
 
   private static CheckingAccount checkingAccount() {
-    CheckingAccount account = new CheckingAccount(client(), CHECKING_NUMBER, CHECKING_DIGIT);
-    ReflectionTestUtils.setField(account, "id", 1L);
-    return account;
+    return AccountTestFactory.checkingAccount(
+        client(),
+        CHECKING_NUMBER,
+        CHECKING_DIGIT,
+        1L
+    );
   }
 
   private static SavingsAccount savingsAccount() {
-    SavingsAccount account = SavingsAccount.create(client(), SAVINGS_NUMBER, SAVINGS_DIGIT, TODAY);
-    ReflectionTestUtils.setField(account, "id", 2L);
-    return account;
-  }
-
-  private static <T extends Account> T withBalance(T account, String balance) {
-    // Fixture helper: represent persisted edge cases without invoking an operation
-    // that intentionally rejects those values.
-    ReflectionTestUtils.setField(account, "balance", new BigDecimal(balance));
-    return account;
+    return AccountTestFactory.savingsAccount(
+        client(),
+        SAVINGS_NUMBER,
+        SAVINGS_DIGIT,
+        TODAY,
+        2L
+    );
   }
 
   private static AccountResponseDto accountResponse(

@@ -29,8 +29,6 @@ import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.repository.specification.TransactionSpecifications;
 import com.lcsalvess.dovaryn.repository.transaction.reconciliation.BalanceReconciliationRepository;
 import com.lcsalvess.dovaryn.service.account.AccountService;
-import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
-import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.query.TransactionPageResult;
@@ -43,6 +41,7 @@ import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
 import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -112,7 +111,7 @@ class TransactionConcurrencyTests {
   private DailyYieldService dailyYieldService;
 
   @Autowired
-  private AccountNumberGenerator accountNumberGenerator;
+  private PersistedAccountTestFactory accountTestFactory;
 
   @Autowired
   private AccountService accountService;
@@ -1393,51 +1392,21 @@ class TransactionConcurrencyTests {
   }
 
   private CheckingAccount createCheckingAccount(String initialBalance) {
-    Client client = createClient();
-    GeneratedAccountNumber generated = accountNumberGenerator.generate();
-
-    CheckingAccount account = new CheckingAccount(
-        client,
-        generated.number(),
-        generated.digit()
+    return accountTestFactory.createCheckingAccountWithBalance(
+        createClient(),
+        new BigDecimal(initialBalance)
     );
-
-    BigDecimal balance = new BigDecimal(initialBalance);
-    if (balance.signum() > 0) {
-      account.credit(balance);
-    } else if (balance.signum() < 0) {
-      throw new IllegalArgumentException(
-          "An initial account balance cannot be negative."
-      );
-    }
-
-    return accountRepository.saveAndFlush(account);
   }
 
   private SavingsAccount createSavingsAccount(String initialBalance) {
-    Client client = createClient();
-    GeneratedAccountNumber generated = accountNumberGenerator.generate();
-
     // Both yield dates begin yesterday, making the account eligible today.
     LocalDate initialYieldDate = LocalDate.now(clock).minusDays(1);
 
-    SavingsAccount account = SavingsAccount.create(
-        client,
-        generated.number(),
-        generated.digit(),
-        initialYieldDate
+    return accountTestFactory.createSavingsAccountWithBalance(
+        createClient(),
+        initialYieldDate,
+        new BigDecimal(initialBalance)
     );
-
-    BigDecimal balance = new BigDecimal(initialBalance);
-    if (balance.signum() > 0) {
-      account.credit(balance);
-    } else if (balance.signum() < 0) {
-      throw new IllegalArgumentException(
-          "An initial account balance cannot be negative."
-      );
-    }
-
-    return accountRepository.saveAndFlush(account);
   }
 
   /**
