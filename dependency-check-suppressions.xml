@@ -6,35 +6,35 @@
 
     <suppress until="2027-01-31Z">
         <notes><![CDATA[
-            False positive reported by Dependency-Check for Spring Security 7.2.0.
+            False positive reported by Dependency-Check for Spring Security 7.2.1.
 
-            CVE-2026-47842 affects Spring Security 7.1.0 and earlier
-            affected release lines; the official advisory lists 7.1.1
-            as the fixed version. Spring Security 7.2.0 is not affected.
+            CVE-2026-47842 affects Spring Security 7.1.0, 7.0.0 through
+            7.0.6, and earlier listed maintenance release lines.
+            Spring Security 7.2.1 is not listed as affected.
 
             Advisory: https://spring.io/security/cve-2026-47842
 
             Re-evaluate when updating the resolved dependency version
             or when vulnerability metadata is corrected.
         ]]></notes>
-        <packageUrl>pkg:maven/org.springframework.security/spring-security-crypto@7.2.0</packageUrl>
+        <packageUrl>pkg:maven/org.springframework.security/spring-security-crypto@7.2.1</packageUrl>
         <cve>CVE-2026-47842</cve>
     </suppress>
 
     <suppress until="2027-01-31Z">
         <notes><![CDATA[
-            False positive reported by Dependency-Check for Spring Security 7.2.0.
+            False positive reported by Dependency-Check for Spring Security 7.2.1.
 
-            The official advisory lists affected versions in the
-            5.7, 5.8, 6.3, 6.4 and 6.5 release lines.
-            Spring Security 7.2.0 is not listed as affected.
+            CVE-2026-47838 affects Spring Security versions through
+            6.5.10 and earlier listed maintenance release lines.
+            Spring Security 7.2.1 is not listed as affected.
 
             Advisory: https://spring.io/security/cve-2026-47838
 
             Re-evaluate when updating the resolved dependency version
             or when vulnerability metadata is corrected.
         ]]></notes>
-        <packageUrl>pkg:maven/org.springframework.security/spring-security-web@7.2.0</packageUrl>
+        <packageUrl>pkg:maven/org.springframework.security/spring-security-web@7.2.1</packageUrl>
         <cve>CVE-2026-47838</cve>
     </suppress>
 
