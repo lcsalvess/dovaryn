@@ -18,6 +18,7 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.entity.user.UserType;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.generator.EmployeeIdGenerator;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.validation.messages.ValidationMessages;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -44,11 +45,12 @@ class AdminBootstrapRunnerTests {
   private static final String PROVIDER =
       "com.lcsalvess.dovaryn.unit.bootstrap.AdminBootstrapRunnerTests#";
 
-  private static final String VALID_ADMINISTRATOR_ROOT_FULL_NAME = "  Administrator   Root  ";
-  private static final String EXPECTED_ADMINISTRATOR_ROOT_FULL_NAME = "Administrator Root";
+  private static final String VALID_ADMINISTRATOR_ROOT_FULL_NAME =
+      "  Administrator   Root  ";
+  private static final String EXPECTED_ADMINISTRATOR_ROOT_FULL_NAME =
+      "Administrator Root";
   private static final String VALID_USERNAME = "Admin.Root";
   private static final String VALID_EMAIL = "Admin@Example.com";
-  private static final String VALID_PASSWORD = "S3nh@-Forte-123";
   private static final String VALID_EMPLOYEE_ID = "EMP-000001";
   private static final String ENCODED_PASSWORD = "encoded-password";
 
@@ -100,7 +102,7 @@ class AdminBootstrapRunnerTests {
           VALID_ADMINISTRATOR_ROOT_FULL_NAME,
           VALID_USERNAME,
           VALID_EMAIL,
-          VALID_PASSWORD,
+          PasswordTestSupport.newValidPassword(),
           true
       );
       when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(true);
@@ -138,7 +140,7 @@ class AdminBootstrapRunnerTests {
           VALID_ADMINISTRATOR_ROOT_FULL_NAME,
           VALID_USERNAME,
           VALID_EMAIL,
-          VALID_PASSWORD,
+          PasswordTestSupport.newValidPassword(),
           bootstrapRequired
       );
       when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
@@ -300,17 +302,19 @@ class AdminBootstrapRunnerTests {
     @Test
     @DisplayName("Should create the administrator with normalized identity and encoded password")
     void shouldCreateAdministrator() {
+      final String password = PasswordTestSupport.newValidPassword();
+
       configure(
           VALID_ADMINISTRATOR_ROOT_FULL_NAME,
           VALID_USERNAME,
           VALID_EMAIL,
-          VALID_PASSWORD,
+          password,
           true
       );
       when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
       when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
       when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(VALID_PASSWORD)).thenReturn(ENCODED_PASSWORD);
+      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
 
       runner.run();
 
@@ -319,7 +323,7 @@ class AdminBootstrapRunnerTests {
       verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
       verify(userRepository).existsByRole(Role.ADMIN);
       verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(VALID_PASSWORD);
+      verify(passwordEncoder).encode(password);
       verify(adminBootstrapService).create(captor.capture());
       verifyNoMoreInteractions(
           userRepository,
@@ -342,24 +346,26 @@ class AdminBootstrapRunnerTests {
     @Test
     @DisplayName("Should create the administrator when the bootstrap is not required")
     void shouldCreateAdministratorWhenNotRequired() {
+      final String password = PasswordTestSupport.newValidPassword();
+
       configure(
           VALID_ADMINISTRATOR_ROOT_FULL_NAME,
           VALID_USERNAME,
           VALID_EMAIL,
-          VALID_PASSWORD,
+          password,
           false
       );
       when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
       when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
       when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(VALID_PASSWORD)).thenReturn(ENCODED_PASSWORD);
+      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
 
       runner.run();
 
       verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
       verify(userRepository).existsByRole(Role.ADMIN);
       verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(VALID_PASSWORD);
+      verify(passwordEncoder).encode(password);
       verify(adminBootstrapService).create(any(User.class));
       verifyNoMoreInteractions(
           userRepository,
@@ -372,11 +378,17 @@ class AdminBootstrapRunnerTests {
     @Test
     @DisplayName("Should accept a password with exactly 64 characters")
     void shouldAcceptPasswordWithExactlyMaxCharacters() {
-      String password = "Aa1!" + "a".repeat(60);
+      final String password = "Aa1!" + "a".repeat(60);
 
       assertEquals(64, password.length());
 
-      configure(VALID_ADMINISTRATOR_ROOT_FULL_NAME, VALID_USERNAME, VALID_EMAIL, password, false);
+      configure(
+          VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+          VALID_USERNAME,
+          VALID_EMAIL,
+          password,
+          false
+      );
       when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
       when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
       when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
@@ -400,20 +412,27 @@ class AdminBootstrapRunnerTests {
     @Test
     @DisplayName("Should accept a username with exactly 20 characters")
     void shouldAcceptUsernameWithExactlyMaxLength() {
-      String username = "a".repeat(20);
+      final String username = "a".repeat(20);
+      final String password = PasswordTestSupport.newValidPassword();
 
-      configure(VALID_ADMINISTRATOR_ROOT_FULL_NAME, username, VALID_EMAIL, VALID_PASSWORD, false);
+      configure(
+          VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+          username,
+          VALID_EMAIL,
+          password,
+          false
+      );
       when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
       when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
       when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(VALID_PASSWORD)).thenReturn(ENCODED_PASSWORD);
+      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
 
       runner.run();
 
       verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
       verify(userRepository).existsByRole(Role.ADMIN);
       verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(VALID_PASSWORD);
+      verify(passwordEncoder).encode(password);
       verify(adminBootstrapService).create(any(User.class));
       verifyNoMoreInteractions(
           userRepository,
@@ -431,37 +450,47 @@ class AdminBootstrapRunnerTests {
     return Stream.of(
         Arguments.of("all null", null, null, null, null),
         Arguments.of("all empty", "", "", "", ""),
-        Arguments.of("full name blank",
-            "   ", VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD),
-        Arguments.of("full name missing",
-            null, VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD),
+        Arguments.of(
+            "full name blank",
+            "   ",
+            VALID_USERNAME,
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword()
+        ),
+        Arguments.of(
+            "full name missing",
+            null,
+            VALID_USERNAME,
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword()
+        ),
         Arguments.of(
             "username blank",
             VALID_ADMINISTRATOR_ROOT_FULL_NAME,
             "   ",
             VALID_EMAIL,
-            VALID_PASSWORD
+            PasswordTestSupport.newValidPassword()
         ),
         Arguments.of(
             "username missing",
             VALID_ADMINISTRATOR_ROOT_FULL_NAME,
             null,
             VALID_EMAIL,
-            VALID_PASSWORD
+            PasswordTestSupport.newValidPassword()
         ),
         Arguments.of(
             "e-mail blank",
             VALID_ADMINISTRATOR_ROOT_FULL_NAME,
             VALID_USERNAME,
             "   ",
-            VALID_PASSWORD
+            PasswordTestSupport.newValidPassword()
         ),
         Arguments.of(
             "e-mail missing",
             VALID_ADMINISTRATOR_ROOT_FULL_NAME,
             VALID_USERNAME,
             null,
-            VALID_PASSWORD
+            PasswordTestSupport.newValidPassword()
         ),
         Arguments.of(
             "password blank",
@@ -487,42 +516,102 @@ class AdminBootstrapRunnerTests {
     String longEmail = "a".repeat(64) + "@" + "b".repeat(186) + ".com";
 
     return Stream.of(
-        Arguments.of("full name containing only numbers",
-            "12345", VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.INVALID_FULL_NAME_NUMERIC),
-        Arguments.of("full name with 151 characters",
-            "A".repeat(151), VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.INVALID_FULL_NAME_LENGTH.formatted(150)),
-        Arguments.of("username with 21 characters",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, "a".repeat(21), VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.INVALID_USERNAME_LENGTH),
-        Arguments.of("username with whitespace",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, "admin root", VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.INVALID_USERNAME_FORMAT),
-        Arguments.of("username with accented character",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, "admín", VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.INVALID_USERNAME_FORMAT),
-        Arguments.of("username with symbol",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, "admin@root", VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.INVALID_USERNAME_FORMAT),
-        Arguments.of("username reserved for the system",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, "SYSTEM", VALID_EMAIL, VALID_PASSWORD,
-            ValidationMessages.RESERVED_USERNAME),
-        Arguments.of("e-mail without at sign",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, VALID_USERNAME, "admin.example.com", VALID_PASSWORD,
-            ValidationMessages.INVALID_EMAIL),
-        Arguments.of("e-mail above 254 characters",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, VALID_USERNAME, longEmail, VALID_PASSWORD,
-            ValidationMessages.INVALID_EMAIL_LENGTH),
-        Arguments.of("password with 7 characters",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, VALID_USERNAME, VALID_EMAIL, "1234567",
-            ValidationMessages.PASSWORD_TOO_SHORT_OR_LONG),
-        Arguments.of("password with 73 bytes",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, VALID_USERNAME, VALID_EMAIL, "a".repeat(73),
-            ValidationMessages.PASSWORD_EXCEEDS_MAX_BYTE_LENGTH),
-        Arguments.of("password with 74 bytes in 37 multibyte characters",
-            VALID_ADMINISTRATOR_ROOT_FULL_NAME, VALID_USERNAME, VALID_EMAIL, "é".repeat(37),
-            ValidationMessages.PASSWORD_EXCEEDS_MAX_BYTE_LENGTH)
+        Arguments.of(
+            "full name containing only numbers",
+            "12345",
+            VALID_USERNAME,
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_FULL_NAME_NUMERIC
+        ),
+        Arguments.of(
+            "full name with 151 characters",
+            "A".repeat(151),
+            VALID_USERNAME,
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_FULL_NAME_LENGTH.formatted(150)
+        ),
+        Arguments.of(
+            "username with 21 characters",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            "a".repeat(21),
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_USERNAME_LENGTH
+        ),
+        Arguments.of(
+            "username with whitespace",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            "admin root",
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_USERNAME_FORMAT
+        ),
+        Arguments.of(
+            "username with accented character",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            "admín",
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_USERNAME_FORMAT
+        ),
+        Arguments.of(
+            "username with symbol",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            "admin@root",
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_USERNAME_FORMAT
+        ),
+        Arguments.of(
+            "username reserved for the system",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            "SYSTEM",
+            VALID_EMAIL,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.RESERVED_USERNAME
+        ),
+        Arguments.of(
+            "e-mail without at sign",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            VALID_USERNAME,
+            "admin.example.com",
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_EMAIL
+        ),
+        Arguments.of(
+            "e-mail above 254 characters",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            VALID_USERNAME,
+            longEmail,
+            PasswordTestSupport.newValidPassword(),
+            ValidationMessages.INVALID_EMAIL_LENGTH
+        ),
+        Arguments.of(
+            "password with 7 characters",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            VALID_USERNAME,
+            VALID_EMAIL,
+            "1234567",
+            ValidationMessages.PASSWORD_TOO_SHORT_OR_LONG
+        ),
+        Arguments.of(
+            "password with 73 bytes",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            VALID_USERNAME,
+            VALID_EMAIL,
+            "a".repeat(73),
+            ValidationMessages.PASSWORD_EXCEEDS_MAX_BYTE_LENGTH
+        ),
+        Arguments.of(
+            "password with 74 bytes in 37 multibyte characters",
+            VALID_ADMINISTRATOR_ROOT_FULL_NAME,
+            VALID_USERNAME,
+            VALID_EMAIL,
+            "é".repeat(37),
+            ValidationMessages.PASSWORD_EXCEEDS_MAX_BYTE_LENGTH
+        )
     );
   }
 

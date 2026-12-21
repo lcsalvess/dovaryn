@@ -28,6 +28,7 @@ import com.lcsalvess.dovaryn.exception.user.UserEmailAlreadyExistsException;
 import com.lcsalvess.dovaryn.exception.user.UserNotFoundException;
 import com.lcsalvess.dovaryn.exception.user.UsernameAlreadyExistsException;
 import com.lcsalvess.dovaryn.service.user.UserService;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.config.MvcTestConfig;
 import com.lcsalvess.dovaryn.validation.messages.ValidationMessages;
 import com.lcsalvess.dovaryn.web.controller.user.UserController;
@@ -80,7 +81,6 @@ public class UserControllerTests {
   private static final String VALID_FULL_NAME = "John Michael Doe";
   private static final String VALID_USERNAME = "john.doe";
   private static final String VALID_EMAIL = "john.doe@example.com";
-  private static final String VALID_PASSWORD = "SecurePass123!";
   private static final Role VALID_ROLE = Role.EMPLOYEE;
 
   private static final Instant CREATED_AT = Instant.parse("2026-10-16T17:30:00Z");
@@ -115,16 +115,9 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return a page of users successfully")
     void shouldReturnPageOfUsersSuccessfully() throws Exception {
-      UserSummaryResponseDto user1 = new UserSummaryResponseDto(
-          "EMP-000001",
-          "System Administrator",
-          "admin",
-          "admin@example.com",
-          Role.ADMIN,
-          true
-      );
+      final UserSummaryResponseDto user1 = systemAdministratorSummary();
 
-      UserSummaryResponseDto user2 = new UserSummaryResponseDto(
+      final UserSummaryResponseDto user2 = new UserSummaryResponseDto(
           "EMP-000002",
           "John Michael Doe",
           "john.doe",
@@ -133,7 +126,7 @@ public class UserControllerTests {
           false
       );
 
-      Page<UserSummaryResponseDto> users = new PageImpl<>(
+      final Page<UserSummaryResponseDto> users = new PageImpl<>(
           List.of(user1, user2),
           defaultPageable,
           2
@@ -168,7 +161,7 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return an empty page when there are no users")
     void shouldReturnEmptyPageWhenThereAreNoUsers() throws Exception {
-      Page<UserSummaryResponseDto> emptyPage = new PageImpl<>(
+      final Page<UserSummaryResponseDto> emptyPage = new PageImpl<>(
           List.of(),
           defaultPageable,
           0
@@ -191,13 +184,13 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should apply filters, pagination and sorting parameters")
     void shouldApplyFiltersPaginationAndSortingParameters() throws Exception {
-      Pageable pageable = PageRequest.of(
+      final Pageable pageable = PageRequest.of(
           1,
           5,
           Sort.by("username").descending()
       );
 
-      Page<UserSummaryResponseDto> users = new PageImpl<>(
+      final Page<UserSummaryResponseDto> users = new PageImpl<>(
           List.of(),
           pageable,
           0
@@ -239,7 +232,7 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should limit the page size to the configured maximum")
     void shouldLimitThePageSizeToTheMaximum() throws Exception {
-      Pageable maximumPageable = PageRequest.of(
+      final Pageable maximumPageable = PageRequest.of(
           0,
           100,
           Sort.by("employeeId").ascending()
@@ -261,7 +254,7 @@ public class UserControllerTests {
     })
     @DisplayName("Should accept each whitelisted sort property")
     void shouldAcceptWhitelistedSortProperties(String property) throws Exception {
-      Pageable pageable = PageRequest.of(0, 20, Sort.by(property).ascending());
+      final Pageable pageable = PageRequest.of(0, 20, Sort.by(property).ascending());
 
       when(userService.findAll(null, null, null, pageable))
           .thenReturn(new PageImpl<>(List.of(), pageable, 0));
@@ -353,7 +346,7 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return the authenticated user's profile successfully")
     void shouldReturnCurrentUserProfileSuccessfully() throws Exception {
-      CurrentUserResponseDto expected = new CurrentUserResponseDto(
+      final CurrentUserResponseDto expected = new CurrentUserResponseDto(
           VALID_EMPLOYEE_ID,
           VALID_USERNAME,
           VALID_FULL_NAME,
@@ -405,12 +398,12 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should create user successfully")
     void shouldCreateUserSuccessfully() throws Exception {
-      UserRequestDto request = validUserRequest();
-      UserResponseDto expected = userResponse(true);
+      final UserRequestDto request = validUserRequest();
+      final UserResponseDto expected = userResponse(true);
 
       when(userService.create(request)).thenReturn(expected);
 
-      MvcResult result = postUser(request)
+      final MvcResult result = postUser(request)
           .andExpect(status().isCreated())
           .andExpect(content().contentType(MediaType.APPLICATION_JSON))
           .andExpect(jsonPath("$.employeeId").value(VALID_EMPLOYEE_ID))
@@ -429,11 +422,13 @@ public class UserControllerTests {
     @ValueSource(strings = {"ADMIN", "EMPLOYEE", "AUDITOR"})
     @DisplayName("Should accept every valid role")
     void shouldAcceptEveryValidRole(String role) throws Exception {
-      UserRequestDto request = new UserRequestDto(
+      final String password = PasswordTestSupport.newValidPassword();
+
+      final UserRequestDto request = new UserRequestDto(
           VALID_FULL_NAME,
           VALID_USERNAME,
           VALID_EMAIL,
-          VALID_PASSWORD,
+          password,
           Role.valueOf(role)
       );
 
@@ -470,16 +465,18 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return 400 when role is not a valid value")
     void shouldRejectInvalidRoleValue() throws Exception {
-      String body =
+      final String password = PasswordTestSupport.newValidPassword();
+
+      final String body =
           """
           {
             "fullName": "John Michael Doe",
             "username": "john.doe",
             "email": "john.doe@example.com",
-            "password": "SecurePass123!",
+            "password": "%s",
             "role": "SUPERUSER"
           }
-          """;
+          """.formatted(password);
 
       performErrorResponse(
           mockMvc.perform(post(USERS_URL)
@@ -495,7 +492,7 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return 409 when username already exists")
     void shouldReturnConflictWhenUsernameAlreadyExists() throws Exception {
-      UserRequestDto request = validUserRequest();
+      final UserRequestDto request = validUserRequest();
 
       when(userService.create(request))
           .thenThrow(
@@ -517,7 +514,7 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return 409 when email already exists")
     void shouldReturnConflictWhenEmailAlreadyExists() throws Exception {
-      UserRequestDto request = validUserRequest();
+      final UserRequestDto request = validUserRequest();
 
       when(userService.create(request))
           .thenThrow(
@@ -539,7 +536,7 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should return 500 when service throws an unexpected exception")
     void shouldReturnInternalServerErrorWhenServiceFails() throws Exception {
-      UserRequestDto request = validUserRequest();
+      final UserRequestDto request = validUserRequest();
 
       when(userService.create(request)).thenThrow(new RuntimeException());
 
@@ -561,11 +558,11 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should reactivate user successfully")
     void shouldReactivateUserSuccessfully() throws Exception {
-      UserResponseDto expected = userResponse(true);
+      final UserResponseDto expected = userResponse(true);
 
       when(userService.reactivate(VALID_EMPLOYEE_ID)).thenReturn(expected);
 
-      MvcResult result = mockMvc.perform(patch(REACTIVATE_URL, VALID_EMPLOYEE_ID))
+      final MvcResult result = mockMvc.perform(patch(REACTIVATE_URL, VALID_EMPLOYEE_ID))
           .andExpect(status().isOk())
           .andExpect(content().contentType(MediaType.APPLICATION_JSON))
           .andReturn();
@@ -616,11 +613,11 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should deactivate user successfully")
     void shouldDeactivateUserSuccessfully() throws Exception {
-      UserResponseDto expected = userResponse(false);
+      final UserResponseDto expected = userResponse(false);
 
       when(userService.deactivate(VALID_EMPLOYEE_ID)).thenReturn(expected);
 
-      MvcResult result = mockMvc.perform(patch(DEACTIVATE_URL, VALID_EMPLOYEE_ID))
+      final MvcResult result = mockMvc.perform(patch(DEACTIVATE_URL, VALID_EMPLOYEE_ID))
           .andExpect(status().isOk())
           .andExpect(content().contentType(MediaType.APPLICATION_JSON))
           .andReturn();
@@ -714,45 +711,58 @@ public class UserControllerTests {
   static Stream<Arguments> invalidUserRequests() {
     return Stream.of(
         Arguments.of("full name is null",
-            userRequest(null, VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest(null, VALID_USERNAME, VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "fullName", ValidationMessages.REQUIRED_FULL_NAME),
         Arguments.of("full name contains numeric characters",
-            userRequest("John Doe 123", VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("John Doe 123", VALID_USERNAME, VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "fullName", ValidationMessages.INVALID_FULL_NAME_NUMERIC),
         Arguments.of("full name exceeds 150 characters",
-            userRequest("A".repeat(151), VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("A".repeat(151), VALID_USERNAME, VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "fullName", ValidationMessages.INVALID_FULL_NAME_LENGTH.formatted(150)),
 
         Arguments.of("username is null",
-            userRequest(null, VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest(null, VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "username", ValidationMessages.REQUIRED_USERNAME),
         Arguments.of("username exceeds 20 characters",
-            userRequest("a".repeat(21), VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("a".repeat(21), VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "username", ValidationMessages.INVALID_USERNAME_LENGTH),
         Arguments.of("username contains a space",
-            userRequest("john doe", VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("john doe", VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "username", ValidationMessages.INVALID_USERNAME_FORMAT),
         Arguments.of("username contains an at sign",
-            userRequest("john@doe", VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("john@doe", VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "username", ValidationMessages.INVALID_USERNAME_FORMAT),
         Arguments.of("username is the reserved system name",
-            userRequest("system", VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("system", VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "username", ValidationMessages.RESERVED_USERNAME),
         Arguments.of("username is the reserved name in another case",
-            userRequest("SYSTEM", VALID_EMAIL, VALID_PASSWORD, VALID_ROLE),
+            userRequest("SYSTEM", VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "username", ValidationMessages.RESERVED_USERNAME),
 
         Arguments.of("email is null",
-            userRequest(VALID_USERNAME, null, VALID_PASSWORD, VALID_ROLE),
+            userRequest(VALID_USERNAME, null,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "email", ValidationMessages.REQUIRED_EMAIL),
         Arguments.of("email is empty",
-            userRequest(VALID_USERNAME, "", VALID_PASSWORD, VALID_ROLE),
+            userRequest(VALID_USERNAME, "",
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "email", ValidationMessages.REQUIRED_EMAIL),
         Arguments.of("email format is invalid",
-            userRequest(VALID_USERNAME, "email-invalido", VALID_PASSWORD, VALID_ROLE),
+            userRequest(VALID_USERNAME, "email-invalido",
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "email", ValidationMessages.INVALID_EMAIL),
         Arguments.of("email exceeds 254 characters",
-            userRequest(VALID_USERNAME, EMAIL_ABOVE_LIMIT, VALID_PASSWORD, VALID_ROLE),
+            userRequest(VALID_USERNAME, EMAIL_ABOVE_LIMIT,
+                PasswordTestSupport.newValidPassword(), VALID_ROLE),
             "email", ValidationMessages.INVALID_EMAIL_LENGTH),
 
         Arguments.of("password is null",
@@ -791,7 +801,12 @@ public class UserControllerTests {
             "password", ValidationMessages.INVALID_PASSWORD_STRENGTH),
 
         Arguments.of("role is null",
-            userRequest(VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD, null),
+            userRequest(
+                VALID_USERNAME,
+                VALID_EMAIL,
+                PasswordTestSupport.newValidPassword(),
+                null
+            ),
             "role", ValidationMessages.REQUIRED_USER_ROLE)
     );
   }
@@ -850,12 +865,12 @@ public class UserControllerTests {
     @Test
     @DisplayName("Should change the user's role successfully")
     void shouldChangeRoleSuccessfully() throws Exception {
-      UserResponseDto expected = userResponse(true);
+      final UserResponseDto expected = userResponse(true);
 
       when(userService.changeRole(VALID_EMPLOYEE_ID, Role.AUDITOR))
           .thenReturn(expected);
 
-      MvcResult result = mockMvc.perform(
+      final MvcResult result = mockMvc.perform(
               request(VALID_EMPLOYEE_ID, roleBody(Role.AUDITOR)))
           .andExpect(status().isOk())
           .andExpect(content().contentType(MediaType.APPLICATION_JSON))
@@ -931,7 +946,12 @@ public class UserControllerTests {
   }
 
   private static UserRequestDto validUserRequest() {
-    return userRequest(VALID_USERNAME, VALID_EMAIL, VALID_PASSWORD, VALID_ROLE);
+    return userRequest(
+        VALID_USERNAME,
+        VALID_EMAIL,
+        PasswordTestSupport.newValidPassword(),
+        VALID_ROLE
+    );
   }
 
   private static UserRequestDto userRequest(
@@ -975,6 +995,17 @@ public class UserControllerTests {
         active,
         CREATED_AT,
         UPDATED_AT
+    );
+  }
+
+  private static UserSummaryResponseDto systemAdministratorSummary() {
+    return new UserSummaryResponseDto(
+        "EMP-000001",
+        "System Administrator",
+        "admin",
+        "admin@example.com",
+        Role.ADMIN,
+        true
     );
   }
 }

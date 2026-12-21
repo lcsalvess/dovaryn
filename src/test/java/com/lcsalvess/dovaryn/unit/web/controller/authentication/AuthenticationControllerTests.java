@@ -17,6 +17,7 @@ import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.security.ratelimit.RateLimitProtectionService;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,7 +44,6 @@ class AuthenticationControllerTests {
   private static final AtomicInteger TEST_IP_COUNTER =
       new AtomicInteger(1);
 
-  private static final String TEST_PASSWORD = "test-password";
   private static final String NONEXISTENT_USERNAME = "test-invalid-user";
 
   @Autowired
@@ -69,13 +69,17 @@ class AuthenticationControllerTests {
 
   private User testUser;
 
+  private String testPassword;
+
   @BeforeEach
   void setUp() {
+    testPassword = PasswordTestSupport.newValidPassword();
+
     ledgerTestCleaner.deleteAllTransactions();
     userTestCleaner.deleteHumanUsers();
 
     testUser = UserTestFactory.userBuilder("auth")
-        .withPassword(TEST_PASSWORD, passwordEncoder)
+        .withPassword(testPassword, passwordEncoder)
         .build();
 
     // The fixed username is the only one that can carry state between tests.
@@ -138,7 +142,7 @@ class AuthenticationControllerTests {
                       "username": "%s",
                       "password": "%s"
                   }
-                  """.formatted(testUser.getUsername(), TEST_PASSWORD)))
+                  """.formatted(testUser.getUsername(), testPassword)))
           .andExpect(status().isOk())
           .andExpect(jsonPath("$.token").isNotEmpty())
           .andExpect(jsonPath("$.username").value(testUser.getUsername()));
@@ -227,7 +231,7 @@ class AuthenticationControllerTests {
                       "username": "%s",
                       "password": "%s"
                   }
-                  """.formatted(testUser.getUsername(), TEST_PASSWORD)))
+                  """.formatted(testUser.getUsername(), testPassword)))
           .andExpect(status().isUnauthorized())
           .andExpect(jsonPath("$.status").value(401))
           .andExpect(jsonPath("$.message")
@@ -248,7 +252,7 @@ class AuthenticationControllerTests {
       assertNull(systemUser.getPassword());
       assertFalse(systemUser.isActive());
 
-      login("system_migration", TEST_PASSWORD, nextTestIp())
+      login("system_migration", testPassword, nextTestIp())
           .andExpect(status().isUnauthorized())
           .andExpect(jsonPath("$.status").value(401))
           .andExpect(jsonPath("$.message")
@@ -327,7 +331,7 @@ class AuthenticationControllerTests {
         String username,
         String ip
     ) throws Exception {
-      String response = login(username, TEST_PASSWORD, ip)
+      String response = login(username, testPassword, ip)
           .andExpect(status().isOk())
           .andReturn()
           .getResponse()
@@ -374,7 +378,7 @@ class AuthenticationControllerTests {
             .andExpect(status().isUnauthorized());
       }
 
-      login(testUser.getUsername(), TEST_PASSWORD, ip)
+      login(testUser.getUsername(), testPassword, ip)
           .andExpect(status().isTooManyRequests())
           .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
     }
@@ -393,7 +397,7 @@ class AuthenticationControllerTests {
       login(testUser.getUsername(), WRONG_PASSWORD, attackerIp)
           .andExpect(status().isTooManyRequests());
 
-      login(testUser.getUsername(), TEST_PASSWORD, userIp)
+      login(testUser.getUsername(), testPassword, userIp)
           .andExpect(status().isOk())
           .andExpect(jsonPath("$.token").isNotEmpty());
     }
@@ -409,7 +413,7 @@ class AuthenticationControllerTests {
             .andExpect(status().isUnauthorized());
       }
 
-      login(testUser.getUsername(), TEST_PASSWORD, ip)
+      login(testUser.getUsername(), testPassword, ip)
           .andExpect(status().isOk());
 
       for (int i = 0; i < maxAttempts; i++) {

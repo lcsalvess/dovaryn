@@ -17,6 +17,7 @@ import com.lcsalvess.dovaryn.entity.user.Role;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.repository.audit.AuditEventRepository;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -51,8 +52,6 @@ import org.springframework.test.web.servlet.ResultActions;
 @DisplayName("Audit event snapshot endpoint integration tests")
 class AuditEventSnapshotEndpointIntegrationTests {
 
-  private static final String PASSWORD = "Currentpassword123!";
-
   // Documentation range (RFC 5737): rate-limit bucket reserved for this test.
   private static final String CLIENT_IP = "198.51.100.79";
 
@@ -78,11 +77,13 @@ class AuditEventSnapshotEndpointIntegrationTests {
   private JdbcTemplate jdbcTemplate;
 
   private String entityId;
+  private String auditorPassword;
 
   @BeforeEach
   void setUp() {
     createdAuditorIds.clear();
     entityId = "snapshot-e2e-" + UUID.randomUUID();
+    auditorPassword = PasswordTestSupport.newValidPassword();
   }
 
   @AfterEach
@@ -99,18 +100,18 @@ class AuditEventSnapshotEndpointIntegrationTests {
   @Test
   @DisplayName("Should keep the result set stable while new events arrive")
   void shouldKeepResultSetStable() throws Exception {
-    User auditor = createAuditor();
-    String token = login(auditor);
+    final User auditor = createAuditor();
+    final String token = login(auditor);
 
-    Instant baseTime = Instant.now().minusSeconds(120);
+    final Instant baseTime = Instant.now().minusSeconds(120);
     persistEvents(auditor, baseTime, 3);
 
-    ResultActions first = search(token, null, 0, 2)
+    final ResultActions first = search(token, null, 0, 2)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content.length()").value(2))
         .andExpect(jsonPath("$.page.totalElements").value(3));
 
-    String snapshot = snapshotOf(first);
+    final String snapshot = snapshotOf(first);
     assertNotNull(snapshot);
 
     // A matching event committed after the snapshot was created.
@@ -122,7 +123,7 @@ class AuditEventSnapshotEndpointIntegrationTests {
         .andExpect(jsonPath("$.page.totalElements").value(3));
 
     // Without the header a new snapshot is taken and sees the new event.
-    ResultActions fresh = search(token, null, 1, 2)
+    final ResultActions fresh = search(token, null, 1, 2)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content.length()").value(2))
         .andExpect(jsonPath("$.page.totalElements").value(4));
@@ -133,12 +134,12 @@ class AuditEventSnapshotEndpointIntegrationTests {
   @Test
   @DisplayName("Should accept another page size with the same snapshot")
   void shouldAcceptAnotherPageSize() throws Exception {
-    User auditor = createAuditor();
-    String token = login(auditor);
+    final User auditor = createAuditor();
+    final String token = login(auditor);
 
     persistEvents(auditor, Instant.now().minusSeconds(120), 3);
 
-    String snapshot = snapshotOf(
+    final String snapshot = snapshotOf(
         search(token, null, 0, 2).andExpect(status().isOk())
     );
 
@@ -151,12 +152,12 @@ class AuditEventSnapshotEndpointIntegrationTests {
   @Test
   @DisplayName("Should reject a snapshot used with different filters")
   void shouldRejectChangedFilters() throws Exception {
-    User auditor = createAuditor();
-    String token = login(auditor);
+    final User auditor = createAuditor();
+    final String token = login(auditor);
 
     persistEvents(auditor, Instant.now().minusSeconds(120), 2);
 
-    String snapshot = snapshotOf(
+    final String snapshot = snapshotOf(
         search(token, null, 0, 2).andExpect(status().isOk())
     );
 
@@ -172,15 +173,15 @@ class AuditEventSnapshotEndpointIntegrationTests {
   @Test
   @DisplayName("Should reject a snapshot that belongs to another auditor")
   void shouldRejectSnapshotOfAnotherAuditor() throws Exception {
-    User owner = createAuditor();
-    User other = createAuditor();
+    final User owner = createAuditor();
+    final User other = createAuditor();
 
-    String ownerToken = login(owner);
-    String otherToken = login(other);
+    final String ownerToken = login(owner);
+    final String otherToken = login(other);
 
     persistEvents(owner, Instant.now().minusSeconds(120), 2);
 
-    String snapshot = snapshotOf(
+    final String snapshot = snapshotOf(
         search(ownerToken, null, 0, 2).andExpect(status().isOk())
     );
 
@@ -194,8 +195,8 @@ class AuditEventSnapshotEndpointIntegrationTests {
   @Test
   @DisplayName("Should reject blank and malformed snapshot headers")
   void shouldRejectBlankAndMalformedSnapshotHeaders() throws Exception {
-    User auditor = createAuditor();
-    String token = login(auditor);
+    final User auditor = createAuditor();
+    final String token = login(auditor);
 
     search(token, " ", 0, 2).andExpect(status().isBadRequest());
     search(token, "not-a-uuid", 0, 2).andExpect(status().isBadRequest());
@@ -207,7 +208,7 @@ class AuditEventSnapshotEndpointIntegrationTests {
       int page,
       int size
   ) throws Exception {
-    var request = get(AUDIT_PATH)
+    final var request = get(AUDIT_PATH)
         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
         .param("entityType", "USER")
         .param("entityId", entityId)
@@ -227,10 +228,10 @@ class AuditEventSnapshotEndpointIntegrationTests {
   }
 
   private User createAuditor() {
-    User auditor = userRepository.save(
+    final User auditor = userRepository.save(
         UserTestFactory.userBuilder("e2e")
             .withFullName("End-to-End Test Auditor")
-            .withPassword(PASSWORD, passwordEncoder)
+            .withPassword(auditorPassword, passwordEncoder)
             .withRole(Role.AUDITOR)
             .build()
     );
@@ -241,7 +242,7 @@ class AuditEventSnapshotEndpointIntegrationTests {
   }
 
   private String login(User user) throws Exception {
-    String json = mockMvc.perform(post(LOGIN_PATH)
+    final String json = mockMvc.perform(post(LOGIN_PATH)
             .contentType(MediaType.APPLICATION_JSON)
             .content(
                 """
@@ -249,7 +250,7 @@ class AuditEventSnapshotEndpointIntegrationTests {
                     "username": "%s",
                     "password": "%s"
                 }
-                """.formatted(user.getUsername(), PASSWORD))
+                """.formatted(user.getUsername(), auditorPassword))
             .with(request -> {
               request.setRemoteAddr(CLIENT_IP);
               return request;

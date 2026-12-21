@@ -15,6 +15,7 @@ import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.util.List;
@@ -51,10 +52,11 @@ class PasswordChangeIntegrationTests {
 
   private static final String LOGIN_URL = "/api/v1/auth/login";
   private static final String PASSWORD_URL = "/api/v1/auth/password";
-  private static final String CURRENT_PASSWORD = "Currentpassword123!";
-  private static final String NEW_PASSWORD = "BrandNewPassword456!";
 
   private String username;
+  private String currentPassword;
+  private String newPassword;
+  private String wrongPassword;
 
   @Autowired
   private MockMvc mockMvc;
@@ -79,12 +81,16 @@ class PasswordChangeIntegrationTests {
 
   @BeforeEach
   void setUp() {
+    currentPassword = PasswordTestSupport.newValidPassword();
+    newPassword = PasswordTestSupport.newValidPassword();
+    wrongPassword = PasswordTestSupport.newValidPassword();
+
     ledgerTestCleaner.deleteAllTransactions();
     userTestCleaner.deleteHumanUsers();
 
-    User user = userRepository.save(
+    final User user = userRepository.save(
         UserTestFactory.userBuilder("pwd")
-            .withPassword(CURRENT_PASSWORD, passwordEncoder)
+            .withPassword(currentPassword, passwordEncoder)
             .build()
     );
 
@@ -94,27 +100,27 @@ class PasswordChangeIntegrationTests {
   @Test
   @DisplayName("Should change the password and return 204 without a response body")
   void shouldChangePassword() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    changePassword(token, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(token, currentPassword, newPassword)
         .andExpect(status().isNoContent());
 
-    User user = userRepository.findByUsernameIgnoreCase(username).orElseThrow();
+    final User user = userRepository.findByUsernameIgnoreCase(username).orElseThrow();
 
-    assertTrue(passwordEncoder.matches(NEW_PASSWORD, user.getPassword()));
+    assertTrue(passwordEncoder.matches(newPassword, user.getPassword()));
     assertEquals(1, user.getTokenVersion());
   }
 
   @Test
   @DisplayName("Should accept the new password and reject the old password during login")
   void shouldLoginOnlyWithNewPassword() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    changePassword(token, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(token, currentPassword, newPassword)
         .andExpect(status().isNoContent());
 
-    login(CURRENT_PASSWORD).andExpect(status().isUnauthorized());
-    login(NEW_PASSWORD)
+    login(currentPassword).andExpect(status().isUnauthorized());
+    login(newPassword)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.token").isNotEmpty());
   }
@@ -125,45 +131,47 @@ class PasswordChangeIntegrationTests {
           + "and all previously issued tokens"
   )
   void shouldRevokeTokensIssuedBeforeTheChange() throws Exception {
-    String tokenUsedOnChange = loginAndGetToken(CURRENT_PASSWORD);
-    String otherSessionToken = loginAndGetToken(CURRENT_PASSWORD);
+    final String tokenUsedOnChange = loginAndGetToken(currentPassword);
+    final String otherSessionToken = loginAndGetToken(currentPassword);
 
-    changePassword(tokenUsedOnChange, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(tokenUsedOnChange, currentPassword, newPassword)
         .andExpect(status().isNoContent());
 
-    changePassword(tokenUsedOnChange, NEW_PASSWORD, "another-password")
+    changePassword(tokenUsedOnChange, newPassword, currentPassword)
         .andExpect(status().isUnauthorized());
-    changePassword(otherSessionToken, NEW_PASSWORD, "another-password")
+
+    changePassword(otherSessionToken, newPassword, currentPassword)
         .andExpect(status().isUnauthorized());
   }
 
   @Test
   @DisplayName("Should accept a token issued after the password change")
   void shouldAcceptTokenIssuedAfterTheChange() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
+    final String secondNewPassword = PasswordTestSupport.newValidPassword();
 
-    changePassword(token, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(token, currentPassword, newPassword)
         .andExpect(status().isNoContent());
 
-    String newToken = loginAndGetToken(NEW_PASSWORD);
+    final String newToken = loginAndGetToken(newPassword);
 
-    changePassword(newToken, NEW_PASSWORD, "Another-password123!")
+    changePassword(newToken, newPassword, secondNewPassword)
         .andExpect(status().isNoContent());
   }
 
   @Test
   @DisplayName("Should return 400 when the current password is incorrect")
   void shouldRejectWhenCurrentPasswordIsIncorrect() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    changePassword(token, "wrong-password", NEW_PASSWORD)
+    changePassword(token, wrongPassword, newPassword)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message")
             .value(ApiErrorMessages.INVALID_CURRENT_PASSWORD));
 
     // Nothing should change: the token and the old password must remain valid.
-    login(CURRENT_PASSWORD).andExpect(status().isOk());
-    changePassword(token, CURRENT_PASSWORD, NEW_PASSWORD)
+    login(currentPassword).andExpect(status().isOk());
+    changePassword(token, currentPassword, newPassword)
         .andExpect(status().isNoContent());
   }
 
@@ -173,14 +181,14 @@ class PasswordChangeIntegrationTests {
           + "attempts without blocking login"
   )
   void shouldRateLimitRepeatedWrongCurrentPassword() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
     for (int i = 0; i < rateLimitProperties.maxFailedAttempts(); i++) {
-      changePassword(token, "wrong-password", NEW_PASSWORD)
+      changePassword(token, wrongPassword, newPassword)
           .andExpect(status().isBadRequest());
     }
 
-    changePassword(token, "wrong-password", NEW_PASSWORD)
+    changePassword(token, wrongPassword, newPassword)
         .andExpect(status().isTooManyRequests())
         .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
         .andExpect(jsonPath("$.status").value(429))
@@ -188,19 +196,19 @@ class PasswordChangeIntegrationTests {
             .value(ApiErrorMessages.PASSWORD_CHANGE_RATE_LIMIT_EXCEEDED));
 
     // While the account is rate-limited, even the correct password must not be evaluated.
-    changePassword(token, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(token, currentPassword, newPassword)
         .andExpect(status().isTooManyRequests());
 
     // The password change rate limit must not affect login.
-    login(CURRENT_PASSWORD).andExpect(status().isOk());
+    login(currentPassword).andExpect(status().isOk());
   }
 
   @Test
   @DisplayName("Should return 400 when the new password matches the current password")
   void shouldRejectWhenNewPasswordEqualsCurrent() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    changePassword(token, CURRENT_PASSWORD, CURRENT_PASSWORD)
+    changePassword(token, currentPassword, currentPassword)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message")
             .value(ApiErrorMessages.PASSWORD_UNCHANGED));
@@ -216,9 +224,9 @@ class PasswordChangeIntegrationTests {
   @Test
   @DisplayName("Should return 400 when the new password is too short")
   void shouldRejectShortNewPassword() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    changePassword(token, CURRENT_PASSWORD, "short")
+    changePassword(token, currentPassword, "short")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.errors.newPassword").exists());
   }
@@ -226,9 +234,9 @@ class PasswordChangeIntegrationTests {
   @Test
   @DisplayName("Should return 400 when the new password exceeds 64 characters")
   void shouldRejectTooLongNewPassword() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    changePassword(token, CURRENT_PASSWORD, "a".repeat(65))
+    changePassword(token, currentPassword, "a".repeat(65))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.errors.newPassword").exists());
   }
@@ -236,10 +244,10 @@ class PasswordChangeIntegrationTests {
   @Test
   @DisplayName("Should return 400 when the new password exceeds 72 bytes")
   void shouldRejectNewPasswordAbove72Bytes() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
     // 40 two-byte characters = 80 bytes in UTF-8, within the 64-character limit.
-    changePassword(token, CURRENT_PASSWORD, "é".repeat(40))
+    changePassword(token, currentPassword, "é".repeat(40))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.errors.newPassword").exists());
   }
@@ -247,7 +255,7 @@ class PasswordChangeIntegrationTests {
   @Test
   @DisplayName("Should return 400 when required fields are missing")
   void shouldRejectMissingFields() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
     mockMvc.perform(patch(PASSWORD_URL)
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
@@ -263,33 +271,33 @@ class PasswordChangeIntegrationTests {
   void shouldRejectWithoutToken() throws Exception {
     mockMvc.perform(patch(PASSWORD_URL)
             .contentType(MediaType.APPLICATION_JSON)
-            .content(body(CURRENT_PASSWORD, NEW_PASSWORD)))
+            .content(body(currentPassword, newPassword)))
         .andExpect(status().isUnauthorized());
   }
 
   @Test
   @DisplayName("Should return 401 for a deactivated user")
   void shouldRejectDeactivatedUser() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
     User user = userRepository.findByUsernameIgnoreCase(username).orElseThrow();
     user.deactivate();
     userRepository.save(user);
 
-    changePassword(token, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(token, currentPassword, newPassword)
         .andExpect(status().isUnauthorized());
   }
 
   @Test
   @DisplayName("Should keep old tokens invalid after deactivating and reactivating the user")
   void shouldKeepOldTokenRevokedAfterReactivation() throws Exception {
-    final String oldToken = loginAndGetToken(CURRENT_PASSWORD);
+    final String oldToken = loginAndGetToken(currentPassword);
 
     User user = userRepository
         .findByUsernameIgnoreCase(username)
         .orElseThrow();
 
-    User actor = userRepository.saveAndFlush(
+    final User actor = userRepository.saveAndFlush(
         UserTestFactory.userBuilder("actor")
             .withRole(Role.ADMIN)
             .build()
@@ -325,11 +333,11 @@ class PasswordChangeIntegrationTests {
     );
 
     // The token issued before deactivation must remain invalid.
-    changePassword(oldToken, CURRENT_PASSWORD, NEW_PASSWORD)
+    changePassword(oldToken, currentPassword, newPassword)
         .andExpect(status().isUnauthorized());
 
     // A new login should issue a valid token.
-    login(CURRENT_PASSWORD)
+    login(currentPassword)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.token").isNotEmpty());
   }
@@ -337,10 +345,10 @@ class PasswordChangeIntegrationTests {
   @Test
   @DisplayName("Should allow only one password change when two requests are submitted concurrently")
   void shouldSerializeConcurrentPasswordChanges() throws Exception {
-    String token = loginAndGetToken(CURRENT_PASSWORD);
+    final String token = loginAndGetToken(currentPassword);
 
-    String firstNewPassword = "First-New-Password123!";
-    String secondNewPassword = "Second-New-Password456!";
+    final String firstNewPassword = PasswordTestSupport.newValidPassword();
+    final String secondNewPassword = PasswordTestSupport.newValidPassword();
 
     ExecutorService executor = Executors.newFixedThreadPool(2);
 
@@ -423,7 +431,7 @@ class PasswordChangeIntegrationTests {
           : secondNewPassword;
 
       // The old password must no longer authenticate.
-      login(CURRENT_PASSWORD)
+      login(currentPassword)
           .andExpect(status().isUnauthorized());
 
       // The winning password must authenticate successfully.
@@ -494,7 +502,7 @@ class PasswordChangeIntegrationTests {
       );
     }
 
-    return changePassword(token, CURRENT_PASSWORD, newPassword)
+    return changePassword(token, currentPassword, newPassword)
         .andReturn()
         .getResponse()
         .getStatus();

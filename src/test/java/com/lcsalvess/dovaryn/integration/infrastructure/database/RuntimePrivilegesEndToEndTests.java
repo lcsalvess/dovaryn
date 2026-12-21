@@ -35,6 +35,7 @@ import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldService;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.service.user.generator.EmployeeIdGenerator;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -44,6 +45,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -94,11 +96,17 @@ class RuntimePrivilegesEndToEndTests {
   private static final String CORE_SCHEMA = "dovaryn_core";
   private static final String ADMIN_SCHEMA = "dovaryn_admin";
 
-  private static final String PASSWORD = "OldPass123!";
-  private static final String NEW_PASSWORD = "NewPass456!";
-
   private static final BigDecimal INITIAL_SAVINGS_BALANCE =
       new BigDecimal("1000.00");
+
+  private String currentPassword;
+  private String newPassword;
+
+  @BeforeEach
+  void setUpPasswords() {
+    currentPassword = PasswordTestSupport.newValidPassword();
+    newPassword = PasswordTestSupport.newValidPassword();
+  }
 
   @DynamicPropertySource
   static void runtimeRoleProperties(DynamicPropertyRegistry registry) {
@@ -364,13 +372,13 @@ class RuntimePrivilegesEndToEndTests {
     actAs(user);
 
     passwordChangeService.changePassword(
-        new ChangePasswordRequestDto(PASSWORD, NEW_PASSWORD)
+        new ChangePasswordRequestDto(currentPassword, newPassword)
     );
 
     User reloaded = userRepository.findById(user.getId()).orElseThrow();
 
     assertEquals(1, reloaded.getTokenVersion());
-    assertTrue(passwordEncoder.matches(NEW_PASSWORD, reloaded.getPassword()));
+    assertTrue(passwordEncoder.matches(newPassword, reloaded.getPassword()));
   }
 
   @Test
@@ -484,7 +492,7 @@ class RuntimePrivilegesEndToEndTests {
     return userRepository.saveAndFlush(
         UserTestFactory.userBuilder("e2e")
             .withEmployeeId(employeeIdGenerator.generate())
-            .withPassword(PASSWORD, passwordEncoder)
+            .withPassword(currentPassword, passwordEncoder)
             .withRole(role)
             .build()
     );
