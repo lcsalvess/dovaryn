@@ -30,13 +30,13 @@ import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
 import com.lcsalvess.dovaryn.properties.security.JwtProperties;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
-import com.lcsalvess.dovaryn.support.PasswordTestSupport;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
 import com.lcsalvess.dovaryn.support.config.ExceptionHandlersConfig;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.security.PasswordTestSupport;
 import com.lcsalvess.dovaryn.web.filter.CorrelationIdFilter;
 import com.lcsalvess.dovaryn.web.security.handler.RestAccessDeniedHandler;
 import com.lcsalvess.dovaryn.web.security.handler.RestAuthenticationEntryPoint;
-import com.lcsalvess.securityprobetest.SecurityProbeController;
+import com.lcsalvess.support.security.SecurityProbeController;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
@@ -116,10 +116,6 @@ import org.springframework.web.context.WebApplicationContext;
 })
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
-    "spring.datasource.url="
-        + "jdbc:postgresql://localhost:5432/dovaryn_test", // trufflehog:ignore
-    "spring.datasource.username=test",
-    "spring.datasource.password=test",
     "spring.flyway.enabled=false",
 
     // Enable Springdoc deliberately: security must still deny access

@@ -1,6 +1,6 @@
 package com.lcsalvess.dovaryn.unit.service.account;
 
-import static com.lcsalvess.dovaryn.support.ClientTestFactory.clientBuilder;
+import static com.lcsalvess.dovaryn.support.factory.ClientTestFactory.clientBuilder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,7 +27,7 @@ import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
 import com.lcsalvess.dovaryn.service.client.ClientService;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
-import com.lcsalvess.dovaryn.support.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.Clock;

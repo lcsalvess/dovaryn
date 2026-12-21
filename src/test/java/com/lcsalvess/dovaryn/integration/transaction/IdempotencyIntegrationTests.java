@@ -27,16 +27,16 @@ import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.IdempotencyService;
-import com.lcsalvess.dovaryn.support.ClientTestFactory;
-import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import java.math.BigDecimal;
-import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -62,6 +62,9 @@ import org.springframework.transaction.support.DefaultTransactionDefinition;
 class IdempotencyIntegrationTests {
 
   private static final int TIMEOUT_SECONDS = 30;
+
+  private static final Duration CONCURRENCY_TIMEOUT =
+      Duration.ofSeconds(TIMEOUT_SECONDS);
 
   @Autowired
   private IdempotencyService idempotencyService;
@@ -399,44 +402,46 @@ class IdempotencyIntegrationTests {
       UUID idempotencyKey = UUID.randomUUID();
 
       ExecutorService executor = Executors.newSingleThreadExecutor();
-      Future<TransactionResponseDto> blockedCall;
 
-      TransactionStatus reservingTransaction =
-          transactionManager.getTransaction(
-              new DefaultTransactionDefinition()
+      try {
+        TransactionStatus reservingTransaction =
+            transactionManager.getTransaction(
+                new DefaultTransactionDefinition()
+            );
+
+        final Future<TransactionResponseDto> blockedCall;
+
+        try {
+          assertTrue(
+              idempotencyRepository.tryReserve(
+                  testUser.getId(),
+                  idempotencyKey,
+                  "DEPOSIT",
+                  "0".repeat(64)
+              )
           );
 
-      try {
-        assertTrue(
-            idempotencyRepository.tryReserve(
-                testUser.getId(),
-                idempotencyKey,
-                "DEPOSIT",
-                "0".repeat(64)
-            )
-        );
+          blockedCall = executor.submit(
+              () -> idempotencyService.deposit(
+                  idempotencyKey,
+                  operation(account, "100.00")
+              )
+          );
 
-        blockedCall = executor.submit(
-            () -> idempotencyService.deposit(
-                idempotencyKey,
-                operation(account, "100.00")
-            )
-        );
+          assertThrows(
+              TimeoutException.class,
+              () -> blockedCall.get(500, TimeUnit.MILLISECONDS),
+              "The call must wait while the key is reserved."
+          );
+        } finally {
+          transactionManager.rollback(reservingTransaction);
+        }
 
-        assertThrows(
-            TimeoutException.class,
-            () -> blockedCall.get(500, TimeUnit.MILLISECONDS),
-            "The call must wait while the key is reserved."
-        );
-      } finally {
-        transactionManager.rollback(reservingTransaction);
-      }
-
-      try {
         TransactionResponseDto response =
             blockedCall.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
         assertNotNull(response.transactionCode());
+
       } finally {
         executor.shutdownNow();
       }
@@ -471,7 +476,11 @@ class IdempotencyIntegrationTests {
           )
       );
 
-      List<TransactionResponseDto> results = runConcurrently(tasks);
+      List<TransactionResponseDto> results =
+          ConcurrentTestSupport.runConcurrently(
+              tasks,
+              CONCURRENCY_TIMEOUT
+          );
 
       assertEquals(2, results.size());
 
@@ -503,7 +512,11 @@ class IdempotencyIntegrationTests {
           depositOutcome(idempotencyKey, secondRequest)
       );
 
-      List<DepositOutcome> results = runConcurrently(tasks);
+      List<DepositOutcome> results =
+          ConcurrentTestSupport.runConcurrently(
+              tasks,
+              CONCURRENCY_TIMEOUT
+          );
 
       long successfulOperations = results.stream()
           .filter(result -> !result.conflict())
@@ -551,53 +564,6 @@ class IdempotencyIntegrationTests {
         return new DepositOutcome(null, true);
       }
     };
-  }
-
-  private <T> List<T> runConcurrently(List<Callable<T>> tasks)
-      throws Exception {
-
-    ExecutorService executor =
-        Executors.newFixedThreadPool(tasks.size());
-
-    CountDownLatch ready = new CountDownLatch(tasks.size());
-    CountDownLatch start = new CountDownLatch(1);
-
-    try {
-      List<Future<T>> futures = tasks.stream()
-          .map(task -> executor.submit(() -> {
-            ready.countDown();
-
-            if (!start.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-              throw new IllegalStateException(
-                  "Timed out waiting for the start signal."
-              );
-            }
-
-            return task.call();
-          }))
-          .toList();
-
-      assertTrue(
-          ready.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-          "Threads did not become ready in time."
-      );
-
-      start.countDown();
-
-      List<T> results = new ArrayList<>();
-
-      for (Future<T> future : futures) {
-        results.add(
-            future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        );
-      }
-
-      return results;
-
-    } finally {
-      start.countDown();
-      executor.shutdownNow();
-    }
   }
 
   private CheckingAccount createCheckingAccount(String initialBalance) {
@@ -698,18 +664,22 @@ class IdempotencyIntegrationTests {
   }
 
   private long countTransactions(Account account) {
-    return jdbcTemplate.queryForObject(
+    Long count = jdbcTemplate.queryForObject(
         "SELECT COUNT(*) FROM transactions WHERE account_id = ?",
         Long.class,
         account.getId()
     );
+
+    return count == null ? 0L : count;
   }
 
   private long countIdempotencyRequests() {
-    return jdbcTemplate.queryForObject(
+    Long count = jdbcTemplate.queryForObject(
         "SELECT COUNT(*) FROM transaction_idempotency_requests",
         Long.class
     );
+
+    return count == null ? 0L : count;
   }
 
   private void clearIdempotencyRequests() {

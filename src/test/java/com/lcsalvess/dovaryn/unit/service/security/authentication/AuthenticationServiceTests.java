@@ -22,7 +22,7 @@ import com.lcsalvess.dovaryn.service.security.authentication.AuthenticationServi
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
 import com.lcsalvess.dovaryn.service.security.ratelimit.LoginAttempt;
 import com.lcsalvess.dovaryn.service.security.ratelimit.RateLimitProtectionService;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import java.time.Instant;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;

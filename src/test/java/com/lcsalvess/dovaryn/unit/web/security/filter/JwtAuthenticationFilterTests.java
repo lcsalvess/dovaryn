@@ -22,7 +22,7 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtClaims;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.web.audit.request.AuditRequestAttributes;
 import com.lcsalvess.dovaryn.web.security.filter.JwtAuthenticationFilter;
 import com.lcsalvess.dovaryn.web.security.handler.RestAuthenticationEntryPoint;

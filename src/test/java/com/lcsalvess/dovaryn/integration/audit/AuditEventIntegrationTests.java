@@ -12,7 +12,7 @@ import com.lcsalvess.dovaryn.event.client.ClientOperationEvent;
 import com.lcsalvess.dovaryn.event.client.ClientOperationType;
 import com.lcsalvess.dovaryn.event.user.UserOperationEvent;
 import com.lcsalvess.dovaryn.event.user.UserOperationType;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import java.util.Map;
 import java.util.UUID;

@@ -1,6 +1,6 @@
 package com.lcsalvess.dovaryn.integration.account;
 
-import static com.lcsalvess.dovaryn.support.ClientTestFactory.clientBuilder;
+import static com.lcsalvess.dovaryn.support.factory.ClientTestFactory.clientBuilder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.times;
@@ -21,15 +21,11 @@ import com.lcsalvess.dovaryn.repository.specification.AccountSpecifications;
 import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
-import java.util.ArrayList;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -52,8 +48,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 @DisplayName("Account creation concurrency integration tests")
 class AccountCreationConcurrencyTests {
 
-  private static final int THREAD_COUNT = 2;
-  private static final int TIMEOUT_SECONDS = 30;
+  private static final Duration CONCURRENCY_TIMEOUT = Duration.ofSeconds(30);
 
   @Autowired
   private AccountService accountService;
@@ -125,10 +120,13 @@ class AccountCreationConcurrencyTests {
         type
     );
 
-    List<Boolean> results = runConcurrently(List.of(
-        createAccount(request),
-        createAccount(request)
-    ));
+    List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+        List.of(
+            createAccount(request),
+            createAccount(request)
+        ),
+        CONCURRENCY_TIMEOUT
+    );
 
     assertEquals(
         1L,
@@ -181,53 +179,6 @@ class AccountCreationConcurrencyTests {
         return false;
       }
     };
-  }
-
-  /**
-   * Starts all tasks together and propagates unexpected failures through
-   * Future.get(), so database and transaction errors fail the test.
-   *
-   * @param tasks tasks to execute concurrently
-   * @return the result of each task
-   * @throws Exception if a task fails or does not finish within the timeout
-   */
-  private List<Boolean> runConcurrently(List<Callable<Boolean>> tasks)
-      throws Exception {
-
-    final ExecutorService executor =
-        Executors.newFixedThreadPool(THREAD_COUNT);
-
-    final CountDownLatch ready = new CountDownLatch(THREAD_COUNT);
-    final CountDownLatch start = new CountDownLatch(1);
-
-    try {
-      final List<Future<Boolean>> futures = tasks.stream()
-          .map(task -> executor.submit(() -> {
-            ready.countDown();
-            start.await();
-            return task.call();
-          }))
-          .toList();
-
-      assertTrue(
-          ready.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-          "Threads did not become ready in time."
-      );
-
-      start.countDown();
-
-      List<Boolean> results = new ArrayList<>();
-
-      for (Future<Boolean> future : futures) {
-        results.add(future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
-      }
-
-      return results;
-
-    } finally {
-      start.countDown();
-      executor.shutdownNow();
-    }
   }
 
   private long countSucceeded(List<Boolean> results) {

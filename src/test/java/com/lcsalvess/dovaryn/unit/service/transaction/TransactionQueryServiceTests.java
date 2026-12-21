@@ -26,7 +26,7 @@ import com.lcsalvess.dovaryn.repository.specification.TransactionSpecifications;
 import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.transaction.query.TransactionPageResult;
 import com.lcsalvess.dovaryn.service.transaction.query.TransactionQueryService;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;

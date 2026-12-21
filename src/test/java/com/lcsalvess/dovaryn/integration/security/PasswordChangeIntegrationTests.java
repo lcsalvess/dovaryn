@@ -14,16 +14,14 @@ import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
 import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
-import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.PasswordTestSupport;
-import com.lcsalvess.dovaryn.support.UserTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.security.PasswordTestSupport;
+import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Callable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,6 +50,9 @@ class PasswordChangeIntegrationTests {
 
   private static final String LOGIN_URL = "/api/v1/auth/login";
   private static final String PASSWORD_URL = "/api/v1/auth/password";
+
+  private static final Duration CONCURRENCY_TIMEOUT =
+      Duration.ofSeconds(30);
 
   private String username;
   private String currentPassword;
@@ -350,98 +351,81 @@ class PasswordChangeIntegrationTests {
     final String firstNewPassword = PasswordTestSupport.newValidPassword();
     final String secondNewPassword = PasswordTestSupport.newValidPassword();
 
-    ExecutorService executor = Executors.newFixedThreadPool(2);
+    List<Callable<Integer>> tasks = List.of(
+        () -> changePassword(token, currentPassword, firstNewPassword)
+            .andReturn()
+            .getResponse()
+            .getStatus(),
+        () -> changePassword(token, currentPassword, secondNewPassword)
+            .andReturn()
+            .getResponse()
+            .getStatus()
+    );
 
-    CountDownLatch ready = new CountDownLatch(2);
-    CountDownLatch start = new CountDownLatch(1);
+    List<Integer> statuses = ConcurrentTestSupport.runConcurrently(
+        tasks,
+        CONCURRENCY_TIMEOUT
+    );
 
-    try {
-      Future<Integer> firstResult = executor.submit(
-          () -> changePasswordAfterStart(token, firstNewPassword, ready, start)
-      );
+    // Exactly one password change should succeed.
+    assertEquals(
+        1L,
+        statuses.stream()
+            .filter(status -> status == HttpStatus.NO_CONTENT.value())
+            .count(),
+        "Exactly one password change should succeed."
+    );
 
-      Future<Integer> secondResult = executor.submit(
-          () -> changePasswordAfterStart(token, secondNewPassword, ready, start)
-      );
+    // The second request may receive 400 if it reaches the service
+    // after the old password has already changed, or 401 if the JWT filter
+    // detects that the token has been invalidated.
+    assertTrue(
+        statuses.stream().allMatch(status ->
+            status == HttpStatus.NO_CONTENT.value()
+                || status == HttpStatus.BAD_REQUEST.value()
+                || status == HttpStatus.UNAUTHORIZED.value()
+        ),
+        "Responses must be 204, 400, or 401. Received: " + statuses
+    );
 
-      // Ensure both tasks are ready before releasing them.
-      assertTrue(
-          ready.await(10, TimeUnit.SECONDS),
-          "Both requests should be ready to start."
-      );
+    User savedUser = userRepository
+        .findByUsernameIgnoreCase(username)
+        .orElseThrow();
 
-      // Release both requests at nearly the same time.
-      start.countDown();
+    // The security version must not suffer a lost update.
+    assertEquals(
+        1,
+        savedUser.getTokenVersion(),
+        "The security version must be incremented exactly once."
+    );
 
-      int firstStatus = firstResult.get(20, TimeUnit.SECONDS);
-      int secondStatus = secondResult.get(20, TimeUnit.SECONDS);
+    boolean firstPasswordWon = passwordEncoder.matches(
+        firstNewPassword,
+        savedUser.getPassword()
+    );
 
-      List<Integer> statuses = List.of(firstStatus, secondStatus);
+    boolean secondPasswordWon = passwordEncoder.matches(
+        secondNewPassword,
+        savedUser.getPassword()
+    );
 
-      // Exactly one password change should succeed.
-      assertEquals(
-          1L,
-          statuses.stream()
-              .filter(status -> status == HttpStatus.NO_CONTENT.value())
-              .count(),
-          "Exactly one password change should succeed."
-      );
+    // Exactly one of the new passwords must match the persisted hash.
+    assertTrue(
+        firstPasswordWon ^ secondPasswordWon,
+        "Only one of the new passwords should be stored."
+    );
 
-      // The second request may receive 400 if it reaches the service
-      // after the old password has already changed, or 401 if the JWT filter
-      // detects that the token has been invalidated.
-      assertTrue(
-          statuses.stream().allMatch(status ->
-              status == HttpStatus.NO_CONTENT.value()
-                  || status == HttpStatus.BAD_REQUEST.value()
-                  || status == HttpStatus.UNAUTHORIZED.value()
-          ),
-          "Responses must be 204, 400, or 401. Received: " + statuses
-      );
+    String winningPassword = firstPasswordWon
+        ? firstNewPassword
+        : secondNewPassword;
 
-      User savedUser = userRepository
-          .findByUsernameIgnoreCase(username)
-          .orElseThrow();
+    // The old password must no longer authenticate.
+    login(currentPassword)
+        .andExpect(status().isUnauthorized());
 
-      // The security version must not suffer a lost update.
-      assertEquals(
-          1,
-          savedUser.getTokenVersion(),
-          "The security version must be incremented exactly once."
-      );
-
-      boolean firstPasswordWon = passwordEncoder.matches(
-          firstNewPassword,
-          savedUser.getPassword()
-      );
-
-      boolean secondPasswordWon = passwordEncoder.matches(
-          secondNewPassword,
-          savedUser.getPassword()
-      );
-
-      // Exactly one of the new passwords must match the persisted hash.
-      assertTrue(
-          firstPasswordWon ^ secondPasswordWon,
-          "Only one of the new passwords should be stored."
-      );
-
-      String winningPassword = firstPasswordWon
-          ? firstNewPassword
-          : secondNewPassword;
-
-      // The old password must no longer authenticate.
-      login(currentPassword)
-          .andExpect(status().isUnauthorized());
-
-      // The winning password must authenticate successfully.
-      login(winningPassword)
-          .andExpect(status().isOk());
-    } finally {
-      // Prevent tasks from remaining blocked if an assertion fails.
-      start.countDown();
-      executor.shutdownNow();
-    }
+    // The winning password must authenticate successfully.
+    login(winningPassword)
+        .andExpect(status().isOk());
   }
 
   private ResultActions changePassword(
@@ -485,26 +469,5 @@ class PasswordChangeIntegrationTests {
             "newPassword": "%s"
         }
         """.formatted(currentPassword, newPassword);
-  }
-
-  private int changePasswordAfterStart(
-      String token,
-      String newPassword,
-      CountDownLatch ready,
-      CountDownLatch start
-  ) throws Exception {
-
-    ready.countDown();
-
-    if (!start.await(10, TimeUnit.SECONDS)) {
-      throw new IllegalStateException(
-          "Timed out waiting for the concurrent test to start."
-      );
-    }
-
-    return changePassword(token, currentPassword, newPassword)
-        .andReturn()
-        .getResponse()
-        .getStatus();
   }
 }

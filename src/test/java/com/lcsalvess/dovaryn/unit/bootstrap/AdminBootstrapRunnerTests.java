@@ -18,7 +18,7 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.entity.user.UserType;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.generator.EmployeeIdGenerator;
-import com.lcsalvess.dovaryn.support.PasswordTestSupport;
+import com.lcsalvess.dovaryn.support.security.PasswordTestSupport;
 import com.lcsalvess.dovaryn.validation.messages.ValidationMessages;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;

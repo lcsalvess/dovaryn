@@ -12,7 +12,7 @@ import com.lcsalvess.dovaryn.entity.account.SavingsAccount;
 import com.lcsalvess.dovaryn.entity.transaction.Transaction;
 import com.lcsalvess.dovaryn.entity.transaction.TransactionType;
 import com.lcsalvess.dovaryn.entity.user.User;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;

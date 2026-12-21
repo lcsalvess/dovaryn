@@ -18,6 +18,7 @@ import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.service.security.ratelimit.LoginAttempt;
 import com.lcsalvess.dovaryn.service.security.ratelimit.PasswordChangeAttempt;
 import com.lcsalvess.dovaryn.service.security.ratelimit.RateLimitProtectionService;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
@@ -27,12 +28,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -88,7 +83,7 @@ class RateLimitProtectionServiceTests {
     );
 
     logger = (Logger) LoggerFactory.getLogger(
-          RATE_LIMIT_LOGGER_NAME
+        RATE_LIMIT_LOGGER_NAME
     );
 
     previousLogLevel = logger.getLevel();
@@ -599,7 +594,10 @@ class RateLimitProtectionServiceTests {
 
     private void beginAttemptsFromDistinctIps(int firstIpNumber, int count) {
       for (int i = 0; i < count; i++) {
-        service.beginAttempt(ipNumber(firstIpNumber + i), TEST_USERNAME);
+        service.beginAttempt(
+            ipNumber(firstIpNumber + i),
+            TEST_USERNAME
+        );
       }
     }
 
@@ -1089,10 +1087,14 @@ class RateLimitProtectionServiceTests {
   class ConcurrencyTests {
 
     private static final int THREADS = 50;
+    private static final Duration CONCURRENCY_TIMEOUT =
+        Duration.ofSeconds(10);
 
     @Test
     @DisplayName("Should admit at most the username/IP limit under concurrent requests")
-    void shouldAdmitOnlyMaximumAttemptsForSameUsernameAndIp() throws Exception {
+    void shouldAdmitOnlyMaximumAttemptsForSameUsernameAndIp()
+        throws Exception {
+
       service = createService(
           HIGH_IP_CAPACITY,
           IP_REFILL_PERIOD,
@@ -1110,7 +1112,9 @@ class RateLimitProtectionServiceTests {
     @DisplayName(
         "Should admit at most the per-user limit under concurrent requests from different IPs"
     )
-    void shouldAdmitOnlyMaximumAttemptsForSameUsername() throws Exception {
+    void shouldAdmitOnlyMaximumAttemptsForSameUsername()
+        throws Exception {
+
       service = createService(
           HIGH_IP_CAPACITY,
           IP_REFILL_PERIOD,
@@ -1133,55 +1137,39 @@ class RateLimitProtectionServiceTests {
     private int countAdmittedConcurrently(IntFunction<String> ipForThread)
         throws Exception {
 
-      final CountDownLatch ready = new CountDownLatch(THREADS);
-      final CountDownLatch start = new CountDownLatch(1);
-      final AtomicInteger admitted = new AtomicInteger();
-      final AtomicInteger rejected = new AtomicInteger();
-      final List<Future<Void>> futures = new ArrayList<>();
+      List<Callable<Boolean>> tasks = new ArrayList<>(THREADS);
 
-      try (ExecutorService executor = Executors.newFixedThreadPool(THREADS)) {
-        try {
-          for (int i = 0; i < THREADS; i++) {
-            final String ip = ipForThread.apply(i);
-
-            final Callable<Void> task = () -> {
-              ready.countDown();
-              start.await();
-
-              try {
-                service.beginAttempt(ip, TEST_USERNAME);
-                admitted.incrementAndGet();
-              } catch (RateLimitExceededException exception) {
-                rejected.incrementAndGet();
-              }
-
-              return null;
-            };
-
-            futures.add(executor.submit(task));
-          }
-
-          try {
-            assertTrue(
-                ready.await(10, TimeUnit.SECONDS),
-                "All worker threads should be ready"
-            );
-          } finally {
-            start.countDown();
-          }
-
-          for (final Future<Void> future : futures) {
-            future.get(10, TimeUnit.SECONDS);
-          }
-        } catch (Exception | Error exception) {
-          executor.shutdownNow();
-          throw exception;
-        }
+      for (int i = 0; i < THREADS; i++) {
+        tasks.add(attempt(ipForThread.apply(i)));
       }
 
-      assertEquals(THREADS, admitted.get() + rejected.get());
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          tasks,
+          CONCURRENCY_TIMEOUT
+      );
 
-      return admitted.get();
+      assertEquals(
+          THREADS,
+          results.size(),
+          "Every concurrent request should produce a result."
+      );
+
+      return Math.toIntExact(
+          results.stream()
+              .filter(Boolean::booleanValue)
+              .count()
+      );
+    }
+
+    private Callable<Boolean> attempt(String ip) {
+      return () -> {
+        try {
+          service.beginAttempt(ip, TEST_USERNAME);
+          return true;
+        } catch (RateLimitExceededException exception) {
+          return false;
+        }
+      };
     }
   }
 

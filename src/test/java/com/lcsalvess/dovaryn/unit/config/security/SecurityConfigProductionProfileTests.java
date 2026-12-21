@@ -11,7 +11,7 @@ import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsSe
 import com.lcsalvess.dovaryn.support.config.ExceptionHandlersConfig;
 import com.lcsalvess.dovaryn.web.security.handler.RestAccessDeniedHandler;
 import com.lcsalvess.dovaryn.web.security.handler.RestAuthenticationEntryPoint;
-import com.lcsalvess.securityprobetest.SecurityProbeController;
+import com.lcsalvess.support.security.SecurityProbeController;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,10 +50,9 @@ import org.springframework.web.context.WebApplicationContext;
 })
 @ActiveProfiles("prod")
 @TestPropertySource(properties = {
-    "spring.datasource.url="
-        + "jdbc:postgresql://localhost:5432/dovaryn_test", // trufflehog:ignore
-    "spring.datasource.username=test",
-    "spring.datasource.password=test",
+    "spring.datasource.url=${DB_TEST_URL}",
+    "spring.datasource.username=${DB_TEST_USERNAME}",
+    "spring.datasource.password=${DB_TEST_PASSWORD}",
 
     "spring.flyway.enabled=false",
 
@@ -63,7 +62,7 @@ import org.springframework.web.context.WebApplicationContext;
     "springdoc.swagger-ui.enabled=true",
 
     "core.security.jwt.secret=" + SecurityConfigTests.SECRET,
-    "core.security.jwt.expiration=3600",
+    "core.security.jwt.expiration=3600"
 })
 class SecurityConfigProductionProfileTests {
 

@@ -9,18 +9,14 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.user.SelfRoleChangeNotAllowedException;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
-import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
-import java.util.ArrayList;
+import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -40,7 +37,7 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 class UserRoleChangeConcurrencyTests {
 
-  private static final int TIMEOUT_SECONDS = 30;
+  private static final Duration CONCURRENCY_TIMEOUT = Duration.ofSeconds(30);
 
   private static final String REPETITION_NAME =
       "{displayName} [{currentRepetition}/{totalRepetitions}]";
@@ -85,10 +82,13 @@ class UserRoleChangeConcurrencyTests {
       User first = admins.get(0);
       User second = admins.get(1);
 
-      List<Boolean> results = runConcurrently(List.of(
-          roleChange(first, second),
-          roleChange(second, first)
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              roleChange(first, second),
+              roleChange(second, first)
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       // The caller that loses the race is no longer an active administrator
       // when it acquires the lock, so the operation is denied.
@@ -108,10 +108,13 @@ class UserRoleChangeConcurrencyTests {
       User c = admins.get(2);
 
       // A demotes B while B attempts to demote C.
-      List<Boolean> results = runConcurrently(List.of(
-          roleChange(a, b),
-          roleChange(b, c)
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              roleChange(a, b),
+              roleChange(b, c)
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       long succeeded = countSucceeded(results);
 
@@ -213,18 +216,19 @@ class UserRoleChangeConcurrencyTests {
 
   /**
    * Executes a role change as the requesting administrator.
-   * Each thread has its own SecurityContext, as in a real request.
-   * Only denial caused by losing the administrator role is expected.
-   * Any other exception, lock timeout or deadlock fails the test.
+   *
+   * <p>Each task receives an independent SecurityContext, as in a real
+   * request. Only denial caused by losing the administrator role is
+   * considered an expected result. Other exceptions fail the test.</p>
    */
   private Callable<Boolean> roleChange(
       User caller,
       User target
   ) {
     return () -> {
-      authenticateAs(caller);
-
       try {
+        authenticateAs(caller);
+
         userService.changeRole(
             target.getEmployeeId(),
             Role.EMPLOYEE
@@ -242,70 +246,28 @@ class UserRoleChangeConcurrencyTests {
   }
 
   private void authenticateAs(User user) {
-    SecurityContextHolder.getContext().setAuthentication(
+    SecurityContext context = SecurityContextHolder.createEmptyContext();
+
+    context.setAuthentication(
         new UsernamePasswordAuthenticationToken(
             user,
             null,
             user.getAuthorities()
         )
     );
+
+    SecurityContextHolder.setContext(context);
   }
 
   // ---------------------------------------------------------------------
-  // Concurrency helpers
+  // Assertions and fixtures
   // ---------------------------------------------------------------------
-
-  private List<Boolean> runConcurrently(
-      List<Callable<Boolean>> tasks
-  ) throws Exception {
-
-    ExecutorService executor =
-        Executors.newFixedThreadPool(tasks.size());
-
-    CountDownLatch ready = new CountDownLatch(tasks.size());
-    CountDownLatch start = new CountDownLatch(1);
-
-    try {
-      List<Future<Boolean>> futures = tasks.stream()
-          .map(task -> executor.submit(() -> {
-            ready.countDown();
-            start.await();
-            return task.call();
-          }))
-          .toList();
-
-      assertTrue(
-          ready.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-          "Threads did not become ready in time"
-      );
-
-      start.countDown();
-
-      List<Boolean> results = new ArrayList<>();
-
-      for (Future<Boolean> future : futures) {
-        results.add(
-            future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        );
-      }
-
-      return results;
-
-    } finally {
-      start.countDown();
-      executor.shutdownNow();
-    }
-  }
 
   private long countSucceeded(List<Boolean> results) {
     return results.stream()
         .filter(Boolean::booleanValue)
         .count();
   }
-
-  // ---------------------------------------------------------------------
-  // Fixtures and assertions
-  // ---------------------------------------------------------------------
 
   private List<User> createAdmins(int quantity) {
     return Stream.generate(() -> createUser("adm", Role.ADMIN))

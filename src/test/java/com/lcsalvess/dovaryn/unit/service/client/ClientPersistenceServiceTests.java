@@ -23,7 +23,7 @@ import com.lcsalvess.dovaryn.service.address.AddressData;
 import com.lcsalvess.dovaryn.service.client.ClientPersistenceService;
 import com.lcsalvess.dovaryn.service.client.ClientUpdateData;
 import com.lcsalvess.dovaryn.service.client.ClientUpdateData.AddressUpdateData;
-import com.lcsalvess.dovaryn.support.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;

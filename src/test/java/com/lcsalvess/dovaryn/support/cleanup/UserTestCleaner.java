@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.support;
+package com.lcsalvess.dovaryn.support.cleanup;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;

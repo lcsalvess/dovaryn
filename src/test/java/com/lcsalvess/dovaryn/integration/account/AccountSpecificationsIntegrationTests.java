@@ -14,7 +14,7 @@ import com.lcsalvess.dovaryn.repository.ClientRepository;
 import com.lcsalvess.dovaryn.repository.specification.AccountSpecifications;
 import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
 import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
-import com.lcsalvess.dovaryn.support.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Clock;
