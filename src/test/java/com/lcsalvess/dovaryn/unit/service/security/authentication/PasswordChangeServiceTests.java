@@ -26,6 +26,7 @@ import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.security.authentication.PasswordChangeService;
 import com.lcsalvess.dovaryn.service.security.ratelimit.PasswordChangeAttempt;
 import com.lcsalvess.dovaryn.service.security.ratelimit.RateLimitProtectionService;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -49,8 +50,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 class PasswordChangeServiceTests {
 
   private static final Long USER_ID = 1L;
-  private static final String CURRENT_PASSWORD = "current-password";
-  private static final String NEW_PASSWORD = "new-password";
   private static final String CURRENT_HASH = "current-hash";
   private static final String NEW_HASH = "new-hash";
 
@@ -75,8 +74,16 @@ class PasswordChangeServiceTests {
   private User principal;
   private User persistedUser;
 
+  private String currentPassword;
+  private String newPassword;
+  private String wrongCurrentPassword;
+
   @BeforeEach
   void setUp() {
+    currentPassword = PasswordTestSupport.newValidPassword();
+    newPassword = PasswordTestSupport.newValidPassword();
+    wrongCurrentPassword = PasswordTestSupport.newValidPassword();
+
     passwordChangeService = new PasswordChangeService(
         userRepository,
         passwordEncoder,
@@ -114,11 +121,11 @@ class PasswordChangeServiceTests {
     )
     void shouldChangePassword() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(true);
-      when(passwordEncoder.matches(NEW_PASSWORD, CURRENT_HASH)).thenReturn(false);
-      when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_HASH);
+      when(passwordEncoder.matches(currentPassword, CURRENT_HASH)).thenReturn(true);
+      when(passwordEncoder.matches(newPassword, CURRENT_HASH)).thenReturn(false);
+      when(passwordEncoder.encode(newPassword)).thenReturn(NEW_HASH);
 
-      passwordChangeService.changePassword(request(CURRENT_PASSWORD, NEW_PASSWORD));
+      passwordChangeService.changePassword(request(currentPassword, newPassword));
 
       assertEquals(NEW_HASH, persistedUser.getPassword());
       assertEquals(1, persistedUser.getTokenVersion());
@@ -139,25 +146,26 @@ class PasswordChangeServiceTests {
     )
     void shouldCheckCurrentPasswordAgainstPersistedHash() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(true);
-      when(passwordEncoder.matches(NEW_PASSWORD, CURRENT_HASH)).thenReturn(false);
-      when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_HASH);
+      when(passwordEncoder.matches(currentPassword, CURRENT_HASH)).thenReturn(true);
+      when(passwordEncoder.matches(newPassword, CURRENT_HASH)).thenReturn(false);
+      when(passwordEncoder.encode(newPassword)).thenReturn(NEW_HASH);
 
-      passwordChangeService.changePassword(request(CURRENT_PASSWORD, NEW_PASSWORD));
+      passwordChangeService.changePassword(request(currentPassword, newPassword));
 
-      verify(passwordEncoder, never()).matches(CURRENT_PASSWORD, "stale-hash");
+      verify(passwordEncoder, never()).matches(currentPassword, "stale-hash");
     }
 
     @Test
     @DisplayName("Should reject an incorrect current password")
     void shouldRejectWhenCurrentPasswordIsIncorrect() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches("wrong-password", CURRENT_HASH)).thenReturn(false);
+      when(passwordEncoder.matches(wrongCurrentPassword, CURRENT_HASH))
+          .thenReturn(false);
 
       InvalidCurrentPasswordException exception = assertThrows(
           InvalidCurrentPasswordException.class,
           () -> passwordChangeService.changePassword(
-              request("wrong-password", NEW_PASSWORD)
+              request(wrongCurrentPassword, newPassword)
           )
       );
 
@@ -173,12 +181,12 @@ class PasswordChangeServiceTests {
     @DisplayName("Should reject when the new password matches the current password")
     void shouldRejectWhenNewPasswordEqualsCurrent() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(true);
+      when(passwordEncoder.matches(currentPassword, CURRENT_HASH)).thenReturn(true);
 
       PasswordUnchangedException exception = assertThrows(
           PasswordUnchangedException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, CURRENT_PASSWORD)
+              request(currentPassword, currentPassword)
           )
       );
 
@@ -199,7 +207,7 @@ class PasswordChangeServiceTests {
       UserNotFoundException exception = assertThrows(
           UserNotFoundException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, NEW_PASSWORD)
+              request(currentPassword, newPassword)
           )
       );
 
@@ -217,11 +225,11 @@ class PasswordChangeServiceTests {
     @DisplayName("Should reset the counter when the current password is verified")
     void shouldRecordSuccessWhenCurrentPasswordIsConfirmed() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(true);
-      when(passwordEncoder.matches(NEW_PASSWORD, CURRENT_HASH)).thenReturn(false);
-      when(passwordEncoder.encode(NEW_PASSWORD)).thenReturn(NEW_HASH);
+      when(passwordEncoder.matches(currentPassword, CURRENT_HASH)).thenReturn(true);
+      when(passwordEncoder.matches(newPassword, CURRENT_HASH)).thenReturn(false);
+      when(passwordEncoder.encode(newPassword)).thenReturn(NEW_HASH);
 
-      passwordChangeService.changePassword(request(CURRENT_PASSWORD, NEW_PASSWORD));
+      passwordChangeService.changePassword(request(currentPassword, newPassword));
 
       verify(rateLimitProtectionService).beginPasswordChangeAttempt(USER_ID);
       verify(rateLimitProtectionService).recordSuccessfulCurrentPasswordVerification(attempt);
@@ -233,12 +241,12 @@ class PasswordChangeServiceTests {
     @DisplayName("Should reset the counter even when the new password matches the current password")
     void shouldRecordSuccessWhenNewPasswordEqualsCurrent() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(true);
+      when(passwordEncoder.matches(currentPassword, CURRENT_HASH)).thenReturn(true);
 
       assertThrows(
           PasswordUnchangedException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, CURRENT_PASSWORD)
+              request(currentPassword, currentPassword)
           )
       );
 
@@ -251,12 +259,13 @@ class PasswordChangeServiceTests {
     @DisplayName("Should keep the attempt counted when the current password is incorrect")
     void shouldKeepAttemptCountedWhenCurrentPasswordIsIncorrect() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches("wrong-password", CURRENT_HASH)).thenReturn(false);
+      when(passwordEncoder.matches(wrongCurrentPassword, CURRENT_HASH))
+          .thenReturn(false);
 
       assertThrows(
           InvalidCurrentPasswordException.class,
           () -> passwordChangeService.changePassword(
-              request("wrong-password", NEW_PASSWORD)
+              request(wrongCurrentPassword, newPassword)
           )
       );
 
@@ -276,7 +285,7 @@ class PasswordChangeServiceTests {
       assertThrows(
           UserNotFoundException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, NEW_PASSWORD)
+              request(currentPassword, newPassword)
           )
       );
 
@@ -295,7 +304,7 @@ class PasswordChangeServiceTests {
       assertThrows(
           DataAccessResourceFailureException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, NEW_PASSWORD)
+              request(currentPassword, newPassword)
           )
       );
 
@@ -319,7 +328,7 @@ class PasswordChangeServiceTests {
       RateLimitExceededException exception = assertThrows(
           RateLimitExceededException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, NEW_PASSWORD)
+              request(currentPassword, newPassword)
           )
       );
 
@@ -335,7 +344,6 @@ class PasswordChangeServiceTests {
   class RealRateLimiterTests {
 
     private static final int MAX_FAILED_ATTEMPTS = 3;
-    private static final String WRONG_PASSWORD = "wrong-password";
 
     @BeforeEach
     void useRealRateLimiter() {
@@ -372,13 +380,14 @@ class PasswordChangeServiceTests {
     )
     void shouldBlockAfterMaxWrongCurrentPasswords() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(WRONG_PASSWORD, CURRENT_HASH)).thenReturn(false);
+      when(passwordEncoder.matches(wrongCurrentPassword, CURRENT_HASH))
+          .thenReturn(false);
 
       for (int i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
         assertThrows(
             InvalidCurrentPasswordException.class,
             () -> passwordChangeService.changePassword(
-                request(WRONG_PASSWORD, NEW_PASSWORD)
+                request(wrongCurrentPassword, newPassword)
             )
         );
       }
@@ -386,7 +395,7 @@ class PasswordChangeServiceTests {
       RateLimitExceededException exception = assertThrows(
           RateLimitExceededException.class,
           () -> passwordChangeService.changePassword(
-              request(WRONG_PASSWORD, NEW_PASSWORD)
+              request(wrongCurrentPassword, newPassword)
           )
       );
 
@@ -394,7 +403,7 @@ class PasswordChangeServiceTests {
       assertEquals(RateLimitScope.USER_ID, exception.getScope());
 
       verify(passwordEncoder, times(MAX_FAILED_ATTEMPTS))
-          .matches(WRONG_PASSWORD, CURRENT_HASH);
+          .matches(wrongCurrentPassword, CURRENT_HASH);
       verify(userRepository, times(MAX_FAILED_ATTEMPTS)).findByIdForUpdate(USER_ID);
     }
 
@@ -402,14 +411,15 @@ class PasswordChangeServiceTests {
     @DisplayName("Should not block when a correct current password resets the counter")
     void shouldNotBlockWhenCorrectCurrentPasswordResetsCounter() {
       mockCurrentUserFound();
-      when(passwordEncoder.matches(WRONG_PASSWORD, CURRENT_HASH)).thenReturn(false);
-      when(passwordEncoder.matches(CURRENT_PASSWORD, CURRENT_HASH)).thenReturn(true);
+      when(passwordEncoder.matches(wrongCurrentPassword, CURRENT_HASH))
+          .thenReturn(false);
+      when(passwordEncoder.matches(currentPassword, CURRENT_HASH)).thenReturn(true);
 
       for (int i = 0; i < MAX_FAILED_ATTEMPTS - 1; i++) {
         assertThrows(
             InvalidCurrentPasswordException.class,
             () -> passwordChangeService.changePassword(
-                request(WRONG_PASSWORD, NEW_PASSWORD)
+                request(wrongCurrentPassword, newPassword)
             )
         );
       }
@@ -419,7 +429,7 @@ class PasswordChangeServiceTests {
       assertThrows(
           PasswordUnchangedException.class,
           () -> passwordChangeService.changePassword(
-              request(CURRENT_PASSWORD, CURRENT_PASSWORD)
+              request(currentPassword, currentPassword)
           )
       );
 
@@ -427,7 +437,7 @@ class PasswordChangeServiceTests {
       assertThrows(
           InvalidCurrentPasswordException.class,
           () -> passwordChangeService.changePassword(
-              request(WRONG_PASSWORD, NEW_PASSWORD)
+              request(wrongCurrentPassword, newPassword)
           )
       );
     }

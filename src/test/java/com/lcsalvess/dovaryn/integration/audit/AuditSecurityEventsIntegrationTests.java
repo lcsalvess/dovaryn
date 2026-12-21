@@ -14,6 +14,7 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.audit.recording.pseudonymization.AuditUsernamePseudonymizer;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import com.lcsalvess.dovaryn.web.filter.CorrelationIdFilter;
 import java.util.List;
@@ -49,8 +50,6 @@ import org.springframework.test.web.servlet.ResultActions;
 @AutoConfigureMockMvc
 class AuditSecurityEventsIntegrationTests {
 
-  private static final String PASSWORD = "Currentpassword123!";
-
   // Documentation range (RFC 5737): rate-limit bucket reserved for this test.
   private static final String CLIENT_IP = "198.51.100.77";
 
@@ -77,11 +76,19 @@ class AuditSecurityEventsIntegrationTests {
   private String username;
   private Long userId;
 
+  private String currentPassword;
+  private String newPassword;
+  private String wrongPassword;
+
   @BeforeEach
   void setUp() {
-    User user = userRepository.save(
+    currentPassword = PasswordTestSupport.newValidPassword();
+    newPassword = PasswordTestSupport.newValidPassword();
+    wrongPassword = PasswordTestSupport.newValidPassword();
+
+    final User user = userRepository.save(
         UserTestFactory.userBuilder("it")
-            .withPassword(PASSWORD, passwordEncoder)
+            .withPassword(currentPassword, passwordEncoder)
             .build()
     );
 
@@ -92,12 +99,12 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should record failed login and its actual HTTP response")
   void shouldRecordFailedLogin() throws Exception {
-    ResultActions result = login("wrong-password")
+    final ResultActions result = login(wrongPassword)
         .andExpect(status().isUnauthorized());
 
     final UUID correlationId = correlationIdOf(result);
 
-    Map<String, Object> loginRow = single("LOGIN_FAILURE");
+    final Map<String, Object> loginRow = single("LOGIN_FAILURE");
 
     assertEquals("FAILURE", loginRow.get("outcome"));
     assertEquals("ANONYMOUS", loginRow.get("actor_type"));
@@ -111,7 +118,7 @@ class AuditSecurityEventsIntegrationTests {
     assertEquals("INVALID_CREDENTIALS", loginRow.get("reason"));
     assertEquals(CLIENT_IP, loginRow.get("ip_address_text"));
 
-    Map<String, Object> httpRow =
+    final Map<String, Object> httpRow =
         singleHttpRequest(correlationId);
 
     assertEquals(
@@ -139,12 +146,12 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should record successful login and its actual HTTP response")
   void shouldRecordSuccessfulLogin() throws Exception {
-    ResultActions result = login(PASSWORD)
+    final ResultActions result = login(currentPassword)
         .andExpect(status().isOk());
 
     final UUID correlationId = correlationIdOf(result);
 
-    Map<String, Object> loginRow = single("LOGIN_SUCCESS");
+    final Map<String, Object> loginRow = single("LOGIN_SUCCESS");
 
     assertEquals("SUCCESS", loginRow.get("outcome"));
     assertEquals("USER", loginRow.get("actor_type"));
@@ -157,7 +164,7 @@ class AuditSecurityEventsIntegrationTests {
     assertEquals(CLIENT_IP, loginRow.get("ip_address_text"));
     assertNull(loginRow.get("reason"));
 
-    Map<String, Object> httpRow =
+    final Map<String, Object> httpRow =
         singleHttpRequest(correlationId);
 
     assertEquals(
@@ -185,7 +192,7 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should record URL authorization denial as an HTTP request outcome")
   void shouldRecordAccessDenied() throws Exception {
-    String token = loginAndGetToken();
+    final String token = loginAndGetToken();
 
     mockMvc.perform(get("/api/v1/audit-events")
             .header(
@@ -198,7 +205,7 @@ class AuditSecurityEventsIntegrationTests {
             }))
         .andExpect(status().isForbidden());
 
-    Map<String, Object> row =
+    final Map<String, Object> row =
         single("HTTP_REQUEST_COMPLETED");
 
     assertEquals("DENIED", row.get("outcome"));
@@ -217,7 +224,7 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should record business failure as an HTTP request outcome")
   void shouldRecordFailedOperation() throws Exception {
-    String token = loginAndGetToken();
+    final String token = loginAndGetToken();
 
     mockMvc.perform(patch("/api/v1/auth/password")
             .header(
@@ -228,10 +235,10 @@ class AuditSecurityEventsIntegrationTests {
             .content(
                 """
                 {
-                    "currentPassword": "wrong-password",
-                    "newPassword": "BrandNewPassword456!"
+                    "currentPassword": "%s",
+                    "newPassword": "%s"
                 }
-                """
+                """.formatted(wrongPassword, newPassword)
             )
             .with(request -> {
               request.setRemoteAddr(CLIENT_IP);
@@ -239,7 +246,7 @@ class AuditSecurityEventsIntegrationTests {
             }))
         .andExpect(status().isBadRequest());
 
-    Map<String, Object> row =
+    final Map<String, Object> row =
         single("HTTP_REQUEST_COMPLETED");
 
     assertEquals("FAILURE", row.get("outcome"));
@@ -261,7 +268,7 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should not record HTTP outcomes for rejected anonymous requests outside login")
   void shouldNotRecordAnonymousRejections() throws Exception {
-    int before = countHttpRequestEvents();
+    final int before = countHttpRequestEvents();
 
     mockMvc.perform(get("/api/v1/clients")
             .with(request -> {
@@ -276,7 +283,7 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should persist the IP address column using PostgreSQL INET")
   void ipAddressColumnShouldUseInet() {
-    String columnType = jdbcTemplate.queryForObject(
+    final String columnType = jdbcTemplate.queryForObject(
         """
         SELECT udt_name
         FROM information_schema.columns
@@ -315,24 +322,25 @@ class AuditSecurityEventsIntegrationTests {
   @Test
   @DisplayName("Should deduplicate repeated rate-limited login audit events")
   void shouldDeduplicateRepeatedLoginBlocks() throws Exception {
-    int maxFailedAttempts = loginRateLimitProperties.maxFailedAttempts();
+    final int maxFailedAttempts =
+        loginRateLimitProperties.maxFailedAttempts();
 
     for (int i = 0; i < maxFailedAttempts; i++) {
-      login("wrong-password")
+      login(wrongPassword)
           .andExpect(status().isUnauthorized());
     }
 
-    ResultActions firstBlocked = login("wrong-password")
+    final ResultActions firstBlocked = login(wrongPassword)
         .andExpect(status().isTooManyRequests());
 
     final UUID firstCorrelationId = correlationIdOf(firstBlocked);
 
-    ResultActions repeatedBlocked = login("wrong-password")
+    final ResultActions repeatedBlocked = login(wrongPassword)
         .andExpect(status().isTooManyRequests());
 
     final UUID repeatedCorrelationId = correlationIdOf(repeatedBlocked);
 
-    Map<String, Object> row = single("LOGIN_BLOCKED");
+    final Map<String, Object> row = single("LOGIN_BLOCKED");
 
     assertEquals("DENIED", row.get("outcome"));
     assertEquals("ANONYMOUS", row.get("actor_type"));
@@ -350,7 +358,7 @@ class AuditSecurityEventsIntegrationTests {
 
     assertEquals(
         1,
-        countByEventTypeAndPseudonymizedUsername("LOGIN_BLOCKED")
+        countLoginBlockedEventsForCurrentUser()
     );
 
     assertEquals(0, countHttpRequestEvents(firstCorrelationId));
@@ -394,7 +402,7 @@ class AuditSecurityEventsIntegrationTests {
    * @return the matching audit event
    */
   private Map<String, Object> single(String eventType) {
-    List<Map<String, Object>> rows;
+    final List<Map<String, Object>> rows;
 
     if (isPseudonymizedLoginEvent(eventType)) {
       rows = jdbcTemplate.queryForList(
@@ -448,7 +456,7 @@ class AuditSecurityEventsIntegrationTests {
    * @return the matching HTTP request event
    */
   private Map<String, Object> singleHttpRequest(UUID correlationId) {
-    List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+    final List<Map<String, Object>> rows = jdbcTemplate.queryForList(
         """
         SELECT audit_events.*,
                host(ip_address) AS ip_address_text
@@ -469,25 +477,8 @@ class AuditSecurityEventsIntegrationTests {
     return rows.getFirst();
   }
 
-  private int countByEventTypeAndPseudonymizedUsername(String eventType) {
-    Integer count = jdbcTemplate.queryForObject(
-        """
-        SELECT count(*)
-        FROM audit_events
-        WHERE event_type = ?
-          AND actor_username IS NULL
-          AND entity_id = ?
-        """,
-        Integer.class,
-        eventType,
-        usernamePseudonymizer.pseudonymize(username)
-    );
-
-    return count == null ? 0 : count;
-  }
-
   private int countHttpRequestEvents(UUID correlationId) {
-    Integer count = jdbcTemplate.queryForObject(
+    final Integer count = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
         FROM audit_events
@@ -502,7 +493,7 @@ class AuditSecurityEventsIntegrationTests {
   }
 
   private int countHttpRequestEvents() {
-    Integer count = jdbcTemplate.queryForObject(
+    final Integer count = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
         FROM audit_events
@@ -514,8 +505,24 @@ class AuditSecurityEventsIntegrationTests {
     return count == null ? 0 : count;
   }
 
+  private int countLoginBlockedEventsForCurrentUser() {
+    final Integer count = jdbcTemplate.queryForObject(
+        """
+        SELECT count(*)
+        FROM audit_events
+        WHERE event_type = 'LOGIN_BLOCKED'
+          AND actor_username IS NULL
+          AND entity_id = ?
+        """,
+        Integer.class,
+        usernamePseudonymizer.pseudonymize(username)
+    );
+
+    return count == null ? 0 : count;
+  }
+
   private UUID correlationIdOf(ResultActions result) throws Exception {
-    String header = result.andReturn()
+    final String header = result.andReturn()
         .getResponse()
         .getHeader(CorrelationIdFilter.CORRELATION_ID_HEADER);
 
@@ -542,7 +549,7 @@ class AuditSecurityEventsIntegrationTests {
   }
 
   private String loginAndGetToken() throws Exception {
-    String json = login(PASSWORD)
+    final String json = login(currentPassword)
         .andExpect(status().isOk())
         .andReturn()
         .getResponse()

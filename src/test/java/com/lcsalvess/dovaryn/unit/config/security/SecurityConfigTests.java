@@ -30,6 +30,7 @@ import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
 import com.lcsalvess.dovaryn.properties.security.JwtProperties;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
+import com.lcsalvess.dovaryn.support.PasswordTestSupport;
 import com.lcsalvess.dovaryn.support.UserTestFactory;
 import com.lcsalvess.dovaryn.support.config.ExceptionHandlersConfig;
 import com.lcsalvess.dovaryn.web.filter.CorrelationIdFilter;
@@ -143,7 +144,6 @@ class SecurityConfigTests {
   private String jwtIssuer;
 
   private static final String USERNAME = "security.user.test";
-  private static final String PASSWORD = "SecurityPassword123!";
 
   private static final String PROTECTED_URL = "/api/v1/transactions/probe";
   private static final String POST_PROTECTED_URL = "/api/v1/transactions/deposits";
@@ -162,6 +162,8 @@ class SecurityConfigTests {
 
   private MockMvc mockMvc;
 
+  private String testPassword;
+
   @Autowired
   private JwtService jwtService;
 
@@ -179,6 +181,8 @@ class SecurityConfigTests {
 
   @BeforeEach
   void setUpMockMvc() {
+    testPassword = PasswordTestSupport.newValidPassword();
+
     Filter springSecurityFilterChain =
         context.getBean("springSecurityFilterChain", Filter.class);
 
@@ -1026,13 +1030,18 @@ class SecurityConfigTests {
     void shouldUseBcryptPasswordEncoder() {
       assertInstanceOf(BCryptPasswordEncoder.class, passwordEncoder);
 
-      String hash = passwordEncoder.encode(PASSWORD);
+      final String hash = passwordEncoder.encode(testPassword);
+      final String wrongPassword = PasswordTestSupport.newValidPassword();
 
       assertTrue(hash.startsWith("$2"), "The hash must be in BCrypt format");
-      assertNotEquals(PASSWORD, hash);
-      assertTrue(passwordEncoder.matches(PASSWORD, hash));
-      assertFalse(passwordEncoder.matches("WrongPassword", hash));
-      assertNotEquals(hash, passwordEncoder.encode(PASSWORD), "The salt must vary on each hash");
+      assertNotEquals(testPassword, hash);
+      assertTrue(passwordEncoder.matches(testPassword, hash));
+      assertFalse(passwordEncoder.matches(wrongPassword, hash));
+      assertNotEquals(
+          hash,
+          passwordEncoder.encode(testPassword),
+          "The salt must vary on each hash"
+      );
     }
 
     @Test
@@ -1042,7 +1051,11 @@ class SecurityConfigTests {
       when(userDetailsService.loadUserByUsername(USERNAME)).thenReturn(user);
 
       Authentication result = authenticationManager.authenticate(
-          UsernamePasswordAuthenticationToken.unauthenticated(USERNAME, PASSWORD));
+          UsernamePasswordAuthenticationToken.unauthenticated(
+              USERNAME,
+              testPassword
+          )
+      );
 
       assertTrue(result.isAuthenticated());
       assertSame(user, result.getPrincipal());
@@ -1052,12 +1065,18 @@ class SecurityConfigTests {
     @Test
     @DisplayName("Should reject a wrong password")
     void shouldRejectWrongPassword() {
+      final String wrongPassword = PasswordTestSupport.newValidPassword();
+
       when(userDetailsService.loadUserByUsername(USERNAME))
           .thenReturn(createUserWithEncodedPassword());
 
       assertThrows(BadCredentialsException.class, () ->
           authenticationManager.authenticate(
-              UsernamePasswordAuthenticationToken.unauthenticated(USERNAME, "WrongPassword")));
+              UsernamePasswordAuthenticationToken.unauthenticated(
+                  USERNAME,
+                  wrongPassword
+              )
+          ));
     }
 
     @Test
@@ -1068,7 +1087,11 @@ class SecurityConfigTests {
 
       assertThrows(BadCredentialsException.class, () ->
           authenticationManager.authenticate(
-              UsernamePasswordAuthenticationToken.unauthenticated("nonexistent", PASSWORD)));
+              UsernamePasswordAuthenticationToken.unauthenticated(
+                  "nonexistent",
+                  testPassword
+              )
+          ));
     }
 
     @Test
@@ -1083,7 +1106,10 @@ class SecurityConfigTests {
       InternalAuthenticationServiceException exception = assertThrows(
           InternalAuthenticationServiceException.class,
           () -> authenticationManager.authenticate(
-              UsernamePasswordAuthenticationToken.unauthenticated(USERNAME, PASSWORD)
+              UsernamePasswordAuthenticationToken.unauthenticated(
+                  USERNAME,
+                  testPassword
+              )
           )
       );
 
@@ -1104,7 +1130,8 @@ class SecurityConfigTests {
       assertThrows(DisabledException.class, () ->
           authenticationManager.authenticate(
               UsernamePasswordAuthenticationToken.unauthenticated(
-                  USERNAME, PASSWORD
+                  USERNAME,
+                  testPassword
               )
           ));
 
@@ -1172,6 +1199,6 @@ class SecurityConfigTests {
   }
 
   private User createUserWithEncodedPassword() {
-    return createUser(passwordEncoder.encode(PASSWORD));
+    return createUser(passwordEncoder.encode(testPassword));
   }
 }
