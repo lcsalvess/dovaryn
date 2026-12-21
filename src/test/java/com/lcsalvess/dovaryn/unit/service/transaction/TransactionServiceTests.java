@@ -36,7 +36,7 @@ import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.account.LockedAccounts;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.transaction.TransactionService;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import java.math.BigDecimal;
 import java.time.Clock;

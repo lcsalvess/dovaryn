@@ -1,4 +1,4 @@
-package com.lcsalvess.securityprobetest;
+package com.lcsalvess.support.security;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;

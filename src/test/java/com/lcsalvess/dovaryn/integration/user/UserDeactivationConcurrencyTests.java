@@ -9,17 +9,13 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.user.LastAdminCannotBeDeactivatedException;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.user.UserService;
-import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
-import java.util.ArrayList;
+import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -37,7 +33,7 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 class UserDeactivationConcurrencyTests {
 
-  private static final int TIMEOUT_SECONDS = 30;
+  private static final Duration CONCURRENCY_TIMEOUT = Duration.ofSeconds(30);
 
   private static final String REPETITION_NAME =
       "{displayName} [{currentRepetition}/{totalRepetitions}]";
@@ -71,10 +67,13 @@ class UserDeactivationConcurrencyTests {
 
       List<User> admins = createAdmins(2);
 
-      List<Boolean> results = runConcurrently(List.of(
-          deactivation(admins.get(1), admins.get(0)),
-          deactivation(admins.get(0), admins.get(1))
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              deactivation(admins.get(1), admins.get(0)),
+              deactivation(admins.get(0), admins.get(1))
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(1L, countSucceeded(results));
 
@@ -88,11 +87,14 @@ class UserDeactivationConcurrencyTests {
 
       List<User> admins = createAdmins(3);
 
-      List<Boolean> results = runConcurrently(List.of(
-          deactivation(admins.get(1), admins.get(0)),
-          deactivation(admins.get(2), admins.get(1)),
-          deactivation(admins.get(0), admins.get(2))
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              deactivation(admins.get(1), admins.get(0)),
+              deactivation(admins.get(2), admins.get(1)),
+              deactivation(admins.get(0), admins.get(2))
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(2L, countSucceeded(results));
 
@@ -109,10 +111,13 @@ class UserDeactivationConcurrencyTests {
       User target = admins.get(0);
       User other = admins.get(1);
 
-      List<Boolean> results = runConcurrently(List.of(
-          deactivation(other, target),
-          deactivation(other, target)
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              deactivation(other, target),
+              deactivation(other, target)
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       // Both calls should succeed: the second sees the target
       // already deactivated and returns without throwing 409.
@@ -178,63 +183,14 @@ class UserDeactivationConcurrencyTests {
   }
 
   // ---------------------------------------------------------------------
-  // Concurrency helpers
+  // Assertions and fixtures
   // ---------------------------------------------------------------------
-
-  /**
-   * Starts all tasks together using a readiness barrier and a start latch.
-   * Unexpected exceptions, lock timeouts, and deadlocks fail the test.
-   */
-  private List<Boolean> runConcurrently(List<Callable<Boolean>> tasks)
-      throws Exception {
-
-    ExecutorService executor =
-        Executors.newFixedThreadPool(tasks.size());
-
-    CountDownLatch ready = new CountDownLatch(tasks.size());
-    CountDownLatch start = new CountDownLatch(1);
-
-    try {
-      List<Future<Boolean>> futures = tasks.stream()
-          .map(task -> executor.submit(() -> {
-            ready.countDown();
-            start.await();
-            return task.call();
-          }))
-          .toList();
-
-      assertTrue(
-          ready.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-          "Threads did not become ready in time"
-      );
-
-      start.countDown();
-
-      List<Boolean> results = new ArrayList<>();
-
-      for (Future<Boolean> future : futures) {
-        results.add(
-            future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        );
-      }
-
-      return results;
-
-    } finally {
-      start.countDown();
-      executor.shutdownNow();
-    }
-  }
 
   private long countSucceeded(List<Boolean> results) {
     return results.stream()
         .filter(Boolean::booleanValue)
         .count();
   }
-
-  // ---------------------------------------------------------------------
-  // Fixtures and assertions
-  // ---------------------------------------------------------------------
 
   private List<User> createAdmins(int quantity) {
     return Stream.generate(() -> createUser("adm", Role.ADMIN))

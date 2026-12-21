@@ -12,11 +12,11 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.properties.security.JwtProperties;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
 import com.lcsalvess.dovaryn.support.config.ExceptionHandlersConfig;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.web.security.handler.RestAccessDeniedHandler;
 import com.lcsalvess.dovaryn.web.security.handler.RestAuthenticationEntryPoint;
-import com.lcsalvess.securityprobetest.SecurityProbeController;
+import com.lcsalvess.support.security.SecurityProbeController;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -60,13 +60,11 @@ import org.springframework.test.web.servlet.ResultMatcher;
 })
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
-    "spring.datasource.url="
-        + "jdbc:postgresql://localhost:5432/dovaryn_test", // trufflehog:ignore
-    "spring.datasource.username=test",
-    "spring.datasource.password=test",
     "spring.flyway.enabled=false",
+
     "springdoc.api-docs.enabled=true",
     "springdoc.swagger-ui.enabled=true",
+
     "core.security.jwt.secret=" + SecurityConfigRouteAuthorizationTests.SECRET,
     "core.security.jwt.expiration=3600"
 })

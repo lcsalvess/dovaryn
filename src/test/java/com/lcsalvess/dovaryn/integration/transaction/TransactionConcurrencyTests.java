@@ -38,13 +38,15 @@ import com.lcsalvess.dovaryn.service.transaction.query.TransactionQueryService;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationJob;
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldProcessingResult;
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldService;
-import com.lcsalvess.dovaryn.support.ClientTestFactory;
-import com.lcsalvess.dovaryn.support.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestCleaner;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
+import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -53,11 +55,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,7 +77,9 @@ class TransactionConcurrencyTests {
 
   // Keep at or below the Hikari default pool size (10).
   private static final int THREADS = 10;
-  private static final int TIMEOUT_SECONDS = 30;
+
+  private static final Duration CONCURRENCY_TIMEOUT =
+      Duration.ofSeconds(30);
 
   private static final ZoneId SAO_PAULO_ZONE =
       ZoneId.of("America/Sao_Paulo");
@@ -172,10 +171,13 @@ class TransactionConcurrencyTests {
 
       CheckingAccount account = createCheckingAccount("1000.00");
 
-      List<Boolean> results = runConcurrently(List.of(
-          withdrawal(account, "700.00"),
-          withdrawal(account, "700.00")
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              withdrawal(account, "700.00"),
+              withdrawal(account, "700.00")
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(1, countSucceeded(results));
       assertBalance("300.00", account);
@@ -195,7 +197,10 @@ class TransactionConcurrencyTests {
       List<Callable<Boolean>> tasks =
           repeat(THREADS, () -> withdrawal(account, "200.00"));
 
-      List<Boolean> results = runConcurrently(tasks);
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          tasks,
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(5, countSucceeded(results));
       assertBalance("0.00", account);
@@ -222,7 +227,10 @@ class TransactionConcurrencyTests {
       List<Callable<Boolean>> tasks =
           repeat(THREADS, () -> deposit(account, "50.00"));
 
-      List<Boolean> results = runConcurrently(tasks);
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          tasks,
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(THREADS, countSucceeded(results));
       assertBalance("500.00", account);
@@ -245,7 +253,10 @@ class TransactionConcurrencyTests {
           repeat(THREADS / 2, () -> withdrawal(account, "200.00"))
       );
 
-      List<Boolean> results = runConcurrently(tasks);
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          tasks,
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(THREADS, countSucceeded(results));
       assertBalance("1000.00", account);
@@ -276,10 +287,13 @@ class TransactionConcurrencyTests {
       CheckingAccount first = createCheckingAccount("1000.00");
       CheckingAccount second = createCheckingAccount("1000.00");
 
-      List<Boolean> results = runConcurrently(List.of(
-          transfer(first, second, "100.00"),
-          transfer(second, first, "100.00")
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              transfer(first, second, "100.00"),
+              transfer(second, first, "100.00")
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(2, countSucceeded(results));
 
@@ -314,11 +328,14 @@ class TransactionConcurrencyTests {
       CheckingAccount thirdSource = createCheckingAccount("100.00");
       CheckingAccount destination = createCheckingAccount("0.00");
 
-      List<Boolean> results = runConcurrently(List.of(
-          transfer(firstSource, destination, "50.00"),
-          transfer(secondSource, destination, "50.00"),
-          transfer(thirdSource, destination, "50.00")
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              transfer(firstSource, destination, "50.00"),
+              transfer(secondSource, destination, "50.00"),
+              transfer(thirdSource, destination, "50.00")
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(3, countSucceeded(results));
 
@@ -344,7 +361,10 @@ class TransactionConcurrencyTests {
       List<Callable<Boolean>> tasks =
           repeat(THREADS, () -> transfer(source, destination, "20.00"));
 
-      List<Boolean> results = runConcurrently(tasks);
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          tasks,
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(5, countSucceeded(results));
 
@@ -389,10 +409,13 @@ class TransactionConcurrencyTests {
           )
       );
 
-      List<Boolean> results = runConcurrently(List.of(
-          processDailyYield(account, referenceDate),
-          processDailyYield(account, referenceDate)
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              processDailyYield(account, referenceDate),
+              processDailyYield(account, referenceDate)
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(1, countSucceeded(results));
       assertBalance("1000.17", account);
@@ -614,10 +637,13 @@ class TransactionConcurrencyTests {
 
       CheckingAccount account = createCheckingAccount("0.00");
 
-      List<Boolean> results = runConcurrently(List.of(
-          deposit(account, "100.00"),
-          cancel(account)
-      ));
+      List<Boolean> results = ConcurrentTestSupport.runConcurrently(
+          List.of(
+              deposit(account, "100.00"),
+              cancel(account)
+          ),
+          CONCURRENCY_TIMEOUT
+      );
 
       assertEquals(1, countSucceeded(results));
 
@@ -1325,50 +1351,8 @@ class TransactionConcurrencyTests {
   }
 
   // ---------------------------------------------------------------------
-  // Concurrency helpers
+  // Fixtures and assertions
   // ---------------------------------------------------------------------
-
-  /**
-   * Starts all tasks together. Unexpected failures are rethrown through Future.get(),
-   * so deadlocks and lock timeouts fail the test rather than being silently ignored.
-   */
-  private List<Boolean> runConcurrently(List<Callable<Boolean>> tasks)
-      throws Exception {
-
-    ExecutorService executor =
-        Executors.newFixedThreadPool(tasks.size());
-
-    CountDownLatch ready = new CountDownLatch(tasks.size());
-    CountDownLatch start = new CountDownLatch(1);
-
-    try {
-      List<Future<Boolean>> futures = tasks.stream()
-          .map(task -> executor.submit(() -> {
-            ready.countDown();
-            start.await();
-            return task.call();
-          }))
-          .toList();
-
-      assertTrue(
-          ready.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-          "Threads did not become ready in time."
-      );
-
-      start.countDown();
-
-      List<Boolean> results = new ArrayList<>();
-
-      for (Future<Boolean> future : futures) {
-        results.add(future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
-      }
-
-      return results;
-
-    } finally {
-      executor.shutdownNow();
-    }
-  }
 
   private List<Callable<Boolean>> repeat(
       int times,
@@ -1397,10 +1381,6 @@ class TransactionConcurrencyTests {
 
     return count == null ? 0L : count;
   }
-
-  // ---------------------------------------------------------------------
-  // Fixtures and assertions
-  // ---------------------------------------------------------------------
 
   private static Instant atSaoPaulo(
       LocalDate date,

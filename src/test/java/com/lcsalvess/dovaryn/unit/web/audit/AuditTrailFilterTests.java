@@ -20,7 +20,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.transaction.InsufficientBalanceException;
 import com.lcsalvess.dovaryn.service.audit.recording.AuditTrailRecorder;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.web.audit.AuditTrailFilter;
 import com.lcsalvess.dovaryn.web.audit.request.AuditRequestAttributes;
 import com.lcsalvess.dovaryn.web.filter.CorrelationIdFilter;

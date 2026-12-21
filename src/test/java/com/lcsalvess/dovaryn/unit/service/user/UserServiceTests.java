@@ -30,7 +30,7 @@ import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.user.UserService;
 import com.lcsalvess.dovaryn.service.user.generator.EmployeeIdGenerator;
-import com.lcsalvess.dovaryn.support.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import java.util.List;
 import java.util.Optional;

@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.support;
+package com.lcsalvess.dovaryn.support.security;
 
 import java.util.UUID;
 

@@ -14,14 +14,15 @@ import java.util.Set;
 import org.slf4j.Logger;
 
 /**
- * Enforces architectural boundaries between application packages.
+ * Enforces architectural rules on production code, including package
+ * boundaries, cycle-free slices and safe exception logging.
  */
 @SuppressWarnings("unused")
 @AnalyzeClasses(
     packagesOf = DovarynApplication.class,
     importOptions = ImportOption.DoNotIncludeTests.class
 )
-public class ArchitectureRulesTests {
+public class ProductionCodeArchitectureTests {
 
   @ArchTest
   public static final ArchRule CONTROLLERS_MUST_NOT_ACCESS_REPOSITORIES =
