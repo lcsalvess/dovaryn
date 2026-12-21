@@ -23,6 +23,7 @@ import com.lcsalvess.dovaryn.repository.TransactionRepository;
 import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldProcessingResult;
 import com.lcsalvess.dovaryn.service.transaction.yield.DailyYieldService;
+import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
 import com.lcsalvess.dovaryn.util.actor.ActorIds;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -754,26 +755,24 @@ class YieldServiceTests {
   }
 
   private static CheckingAccount checkingAccount() {
-    CheckingAccount account = new CheckingAccount(
+    return AccountTestFactory.checkingAccount(
         null,
-        YieldServiceTests.ACCOUNT_NUMBER,
-        YieldServiceTests.ACCOUNT_DIGIT
+        ACCOUNT_NUMBER,
+        ACCOUNT_DIGIT,
+        ACCOUNT_ID,
+        new BigDecimal("100.00")
     );
-    ReflectionTestUtils.setField(account, "id", YieldServiceTests.ACCOUNT_ID);
-    account.credit(new BigDecimal("100.00"));
-    return account;
   }
 
   private static SavingsAccount savingsAccount(String balance, LocalDate lastYieldDate) {
-    SavingsAccount account = SavingsAccount.create(
+    return AccountTestFactory.savingsAccount(
         null,
         SAVINGS_NUMBER,
         SAVINGS_DIGIT,
-        lastYieldDate
+        lastYieldDate,
+        SAVINGS_ID,
+        new BigDecimal(balance)
     );
-    ReflectionTestUtils.setField(account, "id", SAVINGS_ID);
-    account.credit(new BigDecimal(balance));
-    return account;
   }
 
   private static SavingsAccount eligibleSavingsAccount(String balance) {

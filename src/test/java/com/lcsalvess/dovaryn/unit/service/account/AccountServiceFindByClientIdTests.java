@@ -1,6 +1,5 @@
 package com.lcsalvess.dovaryn.unit.service.account;
 
-import static com.lcsalvess.dovaryn.support.factory.ClientTestFactory.clientBuilder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,6 +27,7 @@ import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
 import com.lcsalvess.dovaryn.service.client.ClientService;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -53,7 +53,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 @ExtendWith(MockitoExtension.class)
@@ -350,15 +349,22 @@ public class AccountServiceFindByClientIdTests {
   }
 
   private static CheckingAccount checkingAccount(Client client) {
-    CheckingAccount account = new CheckingAccount(client, CHECKING_NUMBER, CHECKING_DIGIT);
-    ReflectionTestUtils.setField(account, "id", 1L);
-    return account;
+    return AccountTestFactory.checkingAccount(
+        client,
+        CHECKING_NUMBER,
+        CHECKING_DIGIT,
+        1L
+    );
   }
 
   private static SavingsAccount savingsAccount(Client client) {
-    SavingsAccount account = SavingsAccount.create(client, SAVINGS_NUMBER, SAVINGS_DIGIT, TODAY);
-    ReflectionTestUtils.setField(account, "id", 2L);
-    return account;
+    return AccountTestFactory.savingsAccount(
+        client,
+        SAVINGS_NUMBER,
+        SAVINGS_DIGIT,
+        TODAY,
+        2L
+    );
   }
 
   private static AccountResponseDto response(

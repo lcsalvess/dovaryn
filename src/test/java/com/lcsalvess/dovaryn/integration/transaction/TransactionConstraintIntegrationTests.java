@@ -16,15 +16,14 @@ import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.repository.AccountRepository;
 import com.lcsalvess.dovaryn.repository.ClientRepository;
 import com.lcsalvess.dovaryn.repository.UserRepository;
-import com.lcsalvess.dovaryn.service.account.generator.AccountNumberGenerator;
-import com.lcsalvess.dovaryn.service.account.generator.GeneratedAccountNumber;
 import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -60,7 +59,7 @@ class TransactionConstraintIntegrationTests {
   private AccountRepository accountRepository;
 
   @Autowired
-  private AccountNumberGenerator accountNumberGenerator;
+  private PersistedAccountTestFactory accountTestFactory;
 
   private User user;
   private Client client;
@@ -70,16 +69,10 @@ class TransactionConstraintIntegrationTests {
   private static final ZoneId BUSINESS_ZONE =
       ZoneId.of("America/Sao_Paulo");
 
-  private String testId;
   private int clientSequence;
 
   @BeforeEach
   void setUp() {
-    testId = UUID.randomUUID()
-        .toString()
-        .replace("-", "")
-        .substring(0, 8);
-
     clientSequence = 0;
 
     user = userRepository.saveAndFlush(
@@ -88,27 +81,11 @@ class TransactionConstraintIntegrationTests {
 
     client = createClient();
 
-    GeneratedAccountNumber checkingNumber =
-        accountNumberGenerator.generate();
+    checkingAccount = accountTestFactory.createCheckingAccount(client);
 
-    checkingAccount = accountRepository.saveAndFlush(
-        new CheckingAccount(
-            client,
-            checkingNumber.number(),
-            checkingNumber.digit()
-        )
-    );
-
-    GeneratedAccountNumber savingsNumber =
-        accountNumberGenerator.generate();
-
-    savingsAccount = accountRepository.saveAndFlush(
-        SavingsAccount.create(
-            client,
-            savingsNumber.number(),
-            savingsNumber.digit(),
-            LocalDate.now(BUSINESS_ZONE)
-        )
+    savingsAccount = accountTestFactory.createSavingsAccount(
+        client,
+        LocalDate.now(BUSINESS_ZONE)
     );
   }
 
@@ -486,26 +463,19 @@ class TransactionConstraintIntegrationTests {
     int number = ++clientSequence;
 
     Address address = new Address(
-        "Rua Teste",
-        String.valueOf(number),
+        "Rua João Brícola",
+        "24",
         null,
         "Centro",
-        "Mogi das Cruzes",
+        "São Paulo",
         State.SP,
-        "08700000"
+        "01014900"
     );
 
-    Client newClient = new Client(
-        "Cliente Constraints " + number,
-        String.format(
-            "%011d",
-            ThreadLocalRandom.current()
-                .nextLong(100_000_000_000L)
-        ),
-        "constraints-" + testId + "@test.com",
-        "11999999999",
-        address
-    );
+    Client newClient = ClientTestFactory.clientBuilder("constraints")
+        .withName("Client Constraints " + number)
+        .withAddress(address)
+        .build();
 
     return clientRepository.saveAndFlush(newClient);
   }

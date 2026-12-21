@@ -27,6 +27,7 @@ import com.lcsalvess.dovaryn.service.account.AccountService;
 import com.lcsalvess.dovaryn.service.transaction.query.TransactionPageResult;
 import com.lcsalvess.dovaryn.service.transaction.query.TransactionQueryService;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -962,15 +963,12 @@ class TransactionQueryServiceTests {
   }
 
   private static CheckingAccount account() {
-    CheckingAccount account = new CheckingAccount(
+    return AccountTestFactory.checkingAccount(
         null,
         ACCOUNT_NUMBER,
-        ACCOUNT_DIGIT
+        ACCOUNT_DIGIT,
+        ACCOUNT_ID,
+        new BigDecimal("100.00")
     );
-
-    ReflectionTestUtils.setField(account, "id", ACCOUNT_ID);
-    account.credit(new BigDecimal("100.00"));
-
-    return account;
   }
 }
