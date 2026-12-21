@@ -69,9 +69,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.dependency-check-data
-          key: ${{ runner.os }}-odc-13.1.0-${{ steps.cache-date.outputs.date }}
+          key: ${{ runner.os }}-odc-13.0.0-${{ steps.cache-date.outputs.date }}
           restore-keys: |
-            ${{ runner.os }}-odc-13.1.0-
+            ${{ runner.os }}-odc-13.0.0-
           fail-on-cache-miss: true
 
       - name: Validate Cache Freshness
@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          expected_prefix="${RUNNER_OS}-odc-13.1.0-"
+          expected_prefix="${RUNNER_OS}-odc-13.0.0-"
 
           if [[ -z "$RESTORED_CACHE_KEY" ]]; then
             echo "::error::Dependency-Check cache restore did not provide a matched cache key."
@@ -137,7 +137,7 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress
           -DautoUpdate=false
           -DossIndexAnalyzerEnabled=false
-          org.owasp:dependency-check-maven:13.1.0:check
+          org.owasp:dependency-check-maven:13.0.0:check
 
       - name: Upload Reports
         if: always() && hashFiles('target/dependency-check-report.html', 'target/dependency-check-report.json') != ''
