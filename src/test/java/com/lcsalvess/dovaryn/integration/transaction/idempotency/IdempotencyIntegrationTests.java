@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.integration.transaction;
+package com.lcsalvess.dovaryn.integration.transaction.idempotency;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -12,25 +12,17 @@ import com.lcsalvess.dovaryn.dto.request.transaction.TransferRequestDto;
 import com.lcsalvess.dovaryn.dto.response.transaction.TransactionResponseDto;
 import com.lcsalvess.dovaryn.entity.account.Account;
 import com.lcsalvess.dovaryn.entity.account.CheckingAccount;
-import com.lcsalvess.dovaryn.entity.client.Client;
 import com.lcsalvess.dovaryn.entity.transaction.TransactionType;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.transaction.IdempotencyKeyConflictException;
 import com.lcsalvess.dovaryn.exception.transaction.InsufficientBalanceException;
-import com.lcsalvess.dovaryn.repository.AccountRepository;
-import com.lcsalvess.dovaryn.repository.AddressRepository;
-import com.lcsalvess.dovaryn.repository.ClientRepository;
+import com.lcsalvess.dovaryn.integration.transaction.support.AbstractTransactionIntegrationTest;
 import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.repository.idempotency.IdempotencyRepository;
-import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.service.transaction.TransactionService;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.IdempotencyService;
-import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.concurrency.ConcurrentTestSupport;
-import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
-import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
@@ -42,23 +34,17 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 
-@ActiveProfiles("test")
-@SpringBootTest
 @DisplayName("Transaction idempotency integration")
-class IdempotencyIntegrationTests {
+class IdempotencyIntegrationTests extends AbstractTransactionIntegrationTest {
 
   private static final int TIMEOUT_SECONDS = 30;
 
@@ -75,25 +61,7 @@ class IdempotencyIntegrationTests {
   private TransactionService transactionService;
 
   @Autowired
-  private LedgerTestCleaner ledgerTestCleaner;
-
-  @Autowired
-  private AccountRepository accountRepository;
-
-  @Autowired
-  private AddressRepository addressRepository;
-
-  @Autowired
-  private ClientRepository clientRepository;
-
-  @Autowired
   private UserRepository userRepository;
-
-  @Autowired
-  private UserTestCleaner userTestCleaner;
-
-  @Autowired
-  private PersistedAccountTestFactory accountTestFactory;
 
   @Autowired
   private JdbcTemplate jdbcTemplate;
@@ -101,30 +69,15 @@ class IdempotencyIntegrationTests {
   @Autowired
   private PlatformTransactionManager transactionManager;
 
-  @MockitoBean
-  private CurrentUserService currentUserService;
-
-  private User testUser;
-
-  @BeforeEach
-  void setUp() {
+  @Override
+  protected void beforeTransactionIntegrationCleanup() {
     clearIdempotencyRequests();
-
-    ledgerTestCleaner.deleteAllTransactions();
-    accountRepository.deleteAll();
-    clientRepository.deleteAll();
-    addressRepository.deleteAll();
-    userTestCleaner.deleteHumanUsers();
-
-    testUser = createUser();
-
-    when(currentUserService.getCurrentUser()).thenReturn(testUser);
-    when(currentUserService.getUsername()).thenReturn(testUser.getUsername());
   }
 
   @AfterEach
-  void cleanUpIdempotencyRequests() {
+  void cleanUp() {
     clearIdempotencyRequests();
+    cleanTransactionIntegrationData();
   }
 
   @Nested
@@ -382,7 +335,10 @@ class IdempotencyIntegrationTests {
           );
 
       assertEquals(TransactionType.WITHDRAWAL, response.type());
-      assertMoneyEquals(new BigDecimal("100.00"), response.balanceAfter());
+      assertMoneyEquals(
+          new BigDecimal("100.00"),
+          response.balanceAfter()
+      );
 
       assertBalance("100.00", account);
       assertEquals(2L, countTransactions(account));
@@ -565,19 +521,6 @@ class IdempotencyIntegrationTests {
     };
   }
 
-  private CheckingAccount createCheckingAccount(String initialBalance) {
-    return accountTestFactory.createCheckingAccountWithBalance(
-        createClient(),
-        new BigDecimal(initialBalance)
-    );
-  }
-
-  private Client createClient() {
-    return clientRepository.saveAndFlush(
-        ClientTestFactory.clientBuilder("idempotency-client").build()
-    );
-  }
-
   private User createUser() {
     return userRepository.saveAndFlush(
         UserTestFactory.userBuilder("idem").build()
@@ -619,13 +562,6 @@ class IdempotencyIntegrationTests {
     assertEquals(expected.createdAt(), actual.createdAt());
     assertEquals(expected.yieldDate(), actual.yieldDate());
     assertMoneyEquals(expected.balanceAfter(), actual.balanceAfter());
-  }
-
-  private void assertBalance(String expected, Account account) {
-    assertMoneyEquals(
-        new BigDecimal(expected),
-        persistedBalance(account)
-    );
   }
 
   private BigDecimal persistedBalance(Account account) {
