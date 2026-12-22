@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.integration.transaction;
+package com.lcsalvess.dovaryn.integration.transaction.constraints;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -8,37 +8,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.lcsalvess.dovaryn.entity.account.Account;
 import com.lcsalvess.dovaryn.entity.account.CheckingAccount;
 import com.lcsalvess.dovaryn.entity.account.SavingsAccount;
-import com.lcsalvess.dovaryn.entity.address.Address;
-import com.lcsalvess.dovaryn.entity.address.State;
-import com.lcsalvess.dovaryn.entity.client.Client;
 import com.lcsalvess.dovaryn.entity.transaction.TransactionType;
 import com.lcsalvess.dovaryn.entity.user.User;
-import com.lcsalvess.dovaryn.repository.AccountRepository;
-import com.lcsalvess.dovaryn.repository.ClientRepository;
-import com.lcsalvess.dovaryn.repository.UserRepository;
-import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
-import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
-import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
-import com.lcsalvess.dovaryn.support.factory.account.PersistedAccountTestFactory;
+import com.lcsalvess.dovaryn.integration.transaction.support.AbstractTransactionIntegrationTest;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
-@ActiveProfiles("test")
-@SpringBootTest
 @DisplayName("Transaction constraints integration")
-class TransactionConstraintIntegrationTests {
+class TransactionConstraintIntegrationTests
+    extends AbstractTransactionIntegrationTest {
 
   private static final String APPEND_ONLY_MESSAGE =
       "transactions is append-only";
@@ -46,70 +33,31 @@ class TransactionConstraintIntegrationTests {
   @Autowired
   private JdbcTemplate jdbcTemplate;
 
-  @Autowired
-  private LedgerTestCleaner ledgerTestCleaner;
-
-  @Autowired
-  private UserRepository userRepository;
-
-  @Autowired
-  private ClientRepository clientRepository;
-
-  @Autowired
-  private AccountRepository accountRepository;
-
-  @Autowired
-  private PersistedAccountTestFactory accountTestFactory;
-
-  private User user;
-  private Client client;
   private CheckingAccount checkingAccount;
+
   private SavingsAccount savingsAccount;
 
-  private static final ZoneId BUSINESS_ZONE =
-      ZoneId.of("America/Sao_Paulo");
-
-  private int clientSequence;
+  @Override
+  protected void beforeTransactionIntegrationCleanup() {
+    clearIdempotencyRequests();
+  }
 
   @BeforeEach
-  void setUp() {
-    clientSequence = 0;
-
-    user = userRepository.saveAndFlush(
-        UserTestFactory.userBuilder("txc").build()
-    );
-
-    client = createClient();
+  void setUpAccounts() {
+    var client = createClient();
 
     checkingAccount = accountTestFactory.createCheckingAccount(client);
 
     savingsAccount = accountTestFactory.createSavingsAccount(
         client,
-        LocalDate.now(BUSINESS_ZONE)
+        LocalDate.now(SAO_PAULO_ZONE)
     );
   }
 
   @AfterEach
   void tearDown() {
-    if (checkingAccount != null) {
-      ledgerTestCleaner.deleteTransactionsOfAccount(checkingAccount.getId());
-
-      accountRepository.delete(checkingAccount);
-    }
-
-    if (savingsAccount != null) {
-      ledgerTestCleaner.deleteTransactionsOfAccount(savingsAccount.getId());
-
-      accountRepository.delete(savingsAccount);
-    }
-
-    if (client != null) {
-      clientRepository.delete(client);
-    }
-
-    if (user != null) {
-      userRepository.delete(user);
-    }
+    clearIdempotencyRequests();
+    cleanTransactionIntegrationData();
   }
 
   @Test
@@ -122,7 +70,7 @@ class TransactionConstraintIntegrationTests {
             new BigDecimal("10000000000000.00"),
             checkingAccount,
             null,
-            user,
+            testUser,
             false,
             null
         )
@@ -138,7 +86,7 @@ class TransactionConstraintIntegrationTests {
             new BigDecimal("9999999999999.99"),
             checkingAccount,
             null,
-            user,
+            testUser,
             false,
             null
         )
@@ -155,7 +103,7 @@ class TransactionConstraintIntegrationTests {
             new BigDecimal("50.00"),
             checkingAccount,
             null,
-            user,
+            testUser,
             false,
             null
         )
@@ -172,7 +120,7 @@ class TransactionConstraintIntegrationTests {
             new BigDecimal("50.00"),
             checkingAccount,
             UUID.randomUUID(),
-            user,
+            testUser,
             false,
             null
         )
@@ -191,7 +139,7 @@ class TransactionConstraintIntegrationTests {
           amount,
           checkingAccount,
           transferCode,
-          user,
+          testUser,
           false,
           null
       );
@@ -201,7 +149,7 @@ class TransactionConstraintIntegrationTests {
           amount,
           savingsAccount,
           transferCode,
-          user,
+          testUser,
           false,
           null
       );
@@ -219,7 +167,7 @@ class TransactionConstraintIntegrationTests {
         amount,
         checkingAccount,
         transferCode,
-        user,
+        testUser,
         false,
         null
     );
@@ -231,7 +179,7 @@ class TransactionConstraintIntegrationTests {
             amount,
             savingsAccount,
             transferCode,
-            user,
+            testUser,
             false,
             null
         )
@@ -247,7 +195,7 @@ class TransactionConstraintIntegrationTests {
             new BigDecimal("50.00"),
             checkingAccount,
             null,
-            user,
+            testUser,
             false,
             null
         )
@@ -278,7 +226,7 @@ class TransactionConstraintIntegrationTests {
             null,
             null,
             true,
-            LocalDate.now(BUSINESS_ZONE)
+            LocalDate.now(SAO_PAULO_ZONE)
         )
     );
 
@@ -289,9 +237,9 @@ class TransactionConstraintIntegrationTests {
             new BigDecimal("10.00"),
             savingsAccount,
             null,
-            user,
+            testUser,
             false,
-            LocalDate.now(BUSINESS_ZONE).plusDays(1)
+            LocalDate.now(SAO_PAULO_ZONE).plusDays(1)
         )
     );
   }
@@ -304,7 +252,7 @@ class TransactionConstraintIntegrationTests {
         new BigDecimal("10.00"),
         checkingAccount,
         null,
-        user,
+        testUser,
         false,
         null
     );
@@ -329,7 +277,7 @@ class TransactionConstraintIntegrationTests {
         new BigDecimal("10.00"),
         checkingAccount,
         null,
-        user,
+        testUser,
         false,
         null
     );
@@ -354,7 +302,7 @@ class TransactionConstraintIntegrationTests {
         new BigDecimal("10.00"),
         checkingAccount,
         null,
-        user,
+        testUser,
         false,
         null
     );
@@ -459,24 +407,9 @@ class TransactionConstraintIntegrationTests {
     );
   }
 
-  private Client createClient() {
-    int number = ++clientSequence;
-
-    Address address = new Address(
-        "Rua João Brícola",
-        "24",
-        null,
-        "Centro",
-        "São Paulo",
-        State.SP,
-        "01014900"
+  private void clearIdempotencyRequests() {
+    jdbcTemplate.update(
+        "DELETE FROM transaction_idempotency_requests"
     );
-
-    Client newClient = ClientTestFactory.clientBuilder("constraints")
-        .withName("Client Constraints " + number)
-        .withAddress(address)
-        .build();
-
-    return clientRepository.saveAndFlush(newClient);
   }
 }

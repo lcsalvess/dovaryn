@@ -1,57 +1,42 @@
-package com.lcsalvess.dovaryn.integration.transaction;
+package com.lcsalvess.dovaryn.integration.transaction.idempotency;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.lcsalvess.dovaryn.entity.user.User;
-import com.lcsalvess.dovaryn.repository.UserRepository;
+import com.lcsalvess.dovaryn.integration.transaction.support.AbstractTransactionIntegrationTest;
 import com.lcsalvess.dovaryn.repository.idempotency.IdempotencyRepository;
-import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
-@ActiveProfiles("test")
-@SpringBootTest
 @DisplayName("Transaction idempotency cleanup integration")
-class IdempotencyCleanupIntegrationTests {
+class IdempotencyCleanupIntegrationTests
+    extends AbstractTransactionIntegrationTest {
 
   @Autowired
   private IdempotencyRepository idempotencyRepository;
 
   @Autowired
-  private UserRepository userRepository;
-
-  @Autowired
   private JdbcTemplate jdbcTemplate;
 
-  private User user;
-
-  @BeforeEach
-  void setUp() {
+  @Override
+  protected void beforeTransactionIntegrationCleanup() {
     clearIdempotencyRequests();
-
-    user = userRepository.saveAndFlush(
-        UserTestFactory.userBuilder("idem").build()
-    );
   }
 
   @AfterEach
   void tearDown() {
     clearIdempotencyRequests();
-    userRepository.delete(user);
+    cleanTransactionIntegrationData();
   }
 
   @Test
   @DisplayName("Should delete only requests older than the retention period")
   void shouldDeleteOnlyExpiredRequests() {
-    insertRequest(user.getId(), 10);
-    insertRequest(user.getId(), 8);
-    insertRequest(user.getId(), 1);
+    insertRequest(testUser.getId(), 10);
+    insertRequest(testUser.getId(), 8);
+    insertRequest(testUser.getId(), 1);
 
     int deleted = idempotencyRepository.deleteOlderThanDays(7);
 
