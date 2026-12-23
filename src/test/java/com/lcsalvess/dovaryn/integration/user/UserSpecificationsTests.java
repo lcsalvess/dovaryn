@@ -61,8 +61,12 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "alice-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "bob-" + marker, "u2", Role.EMPLOYEE)
+          userBuilder(marker, "alice-" + marker, "u1", Role.EMPLOYEE)
+              .withEmployeeId(EMPLOYEE_ID_PREFIX + marker + "-U1")
+              .build(),
+          userBuilder(marker, "bob-" + marker, "u2", Role.EMPLOYEE)
+              .withEmployeeId(EMPLOYEE_ID_PREFIX + marker + "-U2")
+              .build()
       );
 
       Page<User> result = findUsers(
@@ -83,18 +87,12 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          userWithFullName(
-              marker,
-              "person-" + marker,
-              "u1",
-              "Alice Maria da Silva"
-          ),
-          userWithFullName(
-              marker,
-              "another-" + marker,
-              "u2",
-              "Beatriz Costa"
-          )
+          userBuilder(marker, "person-" + marker, "u1", Role.EMPLOYEE)
+              .withFullName("Alice Maria da Silva")
+              .build(),
+          userBuilder(marker, "another-" + marker, "u2", Role.EMPLOYEE)
+              .withFullName("Beatriz Costa")
+              .build()
       );
 
       Page<User> result = findUsers("MARIA", null, null);
@@ -111,8 +109,10 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "alice-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "bob-" + marker, "u2", Role.EMPLOYEE)
+          userBuilder(marker, "alice-" + marker, "u1", Role.EMPLOYEE)
+              .build(),
+          userBuilder(marker, "bob-" + marker, "u2", Role.EMPLOYEE)
+              .build()
       );
 
       Page<User> result = findUsers("ALICE", null, null);
@@ -129,8 +129,10 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "ua-" + marker, "john.mail", Role.EMPLOYEE),
-          user(marker, "ub-" + marker, "other", Role.EMPLOYEE)
+          userBuilder(marker, "ua-" + marker, "john.mail", Role.EMPLOYEE)
+              .build(),
+          userBuilder(marker, "ub-" + marker, "other", Role.EMPLOYEE)
+              .build()
       );
 
       Page<User> result = findUsers("JOHN.MAIL", null, null);
@@ -147,10 +149,10 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "alice-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "x-alice-" + marker, "u2", Role.EMPLOYEE),
-          user(marker, marker + "-alice", "u3", Role.EMPLOYEE),
-          user(marker, "bob-" + marker, "u4", Role.EMPLOYEE)
+          userBuilder(marker, "alice-" + marker, "u1", Role.EMPLOYEE).build(),
+          userBuilder(marker, "x-alice-" + marker, "u2", Role.EMPLOYEE).build(),
+          userBuilder(marker, marker + "-alice", "u3", Role.EMPLOYEE).build(),
+          userBuilder(marker, "bob-" + marker, "u4", Role.EMPLOYEE).build()
       );
 
       Page<User> result = findUsers("alice", null, null);
@@ -171,9 +173,9 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "term-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "u2-" + marker, "term-x", Role.EMPLOYEE),
-          user(marker, "u3-" + marker, "u3", Role.EMPLOYEE)
+          userBuilder(marker, "term-" + marker, "u1", Role.EMPLOYEE).build(),
+          userBuilder(marker, "u2-" + marker, "term-x", Role.EMPLOYEE).build(),
+          userBuilder(marker, "u3-" + marker, "u3", Role.EMPLOYEE).build()
       );
 
       Page<User> result = findUsers("term", null, null);
@@ -191,9 +193,9 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "a_%b-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "axyb-" + marker, "u2", Role.EMPLOYEE),
-          user(marker, "zz-" + marker, "u3", Role.EMPLOYEE)
+          userBuilder(marker, "a_%b-" + marker, "u1", Role.EMPLOYEE).build(),
+          userBuilder(marker, "axyb-" + marker, "u2", Role.EMPLOYEE).build(),
+          userBuilder(marker, "zz-" + marker, "u3", Role.EMPLOYEE).build()
       );
 
       Page<User> result = findUsers(search, null, null);
@@ -210,8 +212,8 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "p\\q-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "pxq-" + marker, "u2", Role.EMPLOYEE)
+          userBuilder(marker, "p\\q-" + marker, "u1", Role.EMPLOYEE).build(),
+          userBuilder(marker, "pxq-" + marker, "u2", Role.EMPLOYEE).build()
       );
 
       Page<User> result = findUsers("p\\q", null, null);
@@ -228,7 +230,7 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "alice-" + marker, "u1", Role.EMPLOYEE)
+          userBuilder(marker, "alice-" + marker, "u1", Role.EMPLOYEE).build()
       );
 
       Page<User> result = findUsers("no-such-term", null, null);
@@ -248,7 +250,12 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(Stream.of(Role.values())
-          .map(r -> user(marker, roleUsername(r, marker), "u-" + r.name(), r))
+          .map(r -> userBuilder(
+              marker,
+              roleUsername(r, marker),
+              "u-" + r.name(),
+              r
+          ).build())
           .toArray(User[]::new));
 
       Page<User> result = findUsers(null, role, null);
@@ -257,6 +264,7 @@ class UserSpecificationsTests {
           Set.of(roleUsername(role, marker)),
           ownedUsernames(result, marker)
       );
+
       assertTrue(result.getContent()
           .stream()
           .allMatch(user -> user.getRole() == role));
@@ -274,8 +282,11 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "act-" + marker, "u1", Role.EMPLOYEE),
-          inactiveUser(marker, "ina-" + marker, "u2", Role.EMPLOYEE)
+          userBuilder(marker, "act-" + marker, "u1", Role.EMPLOYEE)
+              .build(),
+          userBuilder(marker, "ina-" + marker, "u2", Role.EMPLOYEE)
+              .inactive()
+              .build()
       );
 
       Page<User> result = findUsers(null, null, active);
@@ -284,6 +295,7 @@ class UserSpecificationsTests {
           Set.of((active ? "act-" : "ina-") + marker),
           ownedUsernames(result, marker)
       );
+
       assertTrue(result.getContent()
           .stream()
           .allMatch(user -> user.isActive() == active));
@@ -300,10 +312,12 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "carol-" + marker, "u1", Role.AUDITOR),
-          user(marker, "carol2-" + marker, "u2", Role.EMPLOYEE),
-          inactiveUser(marker, "carol3-" + marker, "u3", Role.AUDITOR),
-          user(marker, "dave-" + marker, "u4", Role.AUDITOR)
+          userBuilder(marker, "carol-" + marker, "u1", Role.AUDITOR).build(),
+          userBuilder(marker, "carol2-" + marker, "u2", Role.EMPLOYEE).build(),
+          userBuilder(marker, "carol3-" + marker, "u3", Role.AUDITOR)
+              .inactive()
+              .build(),
+          userBuilder(marker, "dave-" + marker, "u4", Role.AUDITOR).build()
       );
 
       Page<User> result = findUsers("carol", Role.AUDITOR, true);
@@ -320,9 +334,11 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "carol-" + marker, "u1", Role.ADMIN),
-          inactiveUser(marker, "dave-" + marker, "u2", Role.EMPLOYEE),
-          user(marker, "erin-" + marker, "u3", Role.AUDITOR)
+          userBuilder(marker, "carol-" + marker, "u1", Role.ADMIN).build(),
+          userBuilder(marker, "dave-" + marker, "u2", Role.EMPLOYEE)
+              .inactive()
+              .build(),
+          userBuilder(marker, "erin-" + marker, "u3", Role.AUDITOR).build()
       );
 
       Page<User> result = findUsers(null, null, null);
@@ -348,9 +364,9 @@ class UserSpecificationsTests {
       String marker = uniqueMarker();
 
       persistUsers(
-          user(marker, "c-" + marker, "u1", Role.EMPLOYEE),
-          user(marker, "a-" + marker, "u2", Role.EMPLOYEE),
-          user(marker, "b-" + marker, "u3", Role.EMPLOYEE)
+          userBuilder(marker, "c-" + marker, "u1", Role.EMPLOYEE).build(),
+          userBuilder(marker, "a-" + marker, "u2", Role.EMPLOYEE).build(),
+          userBuilder(marker, "b-" + marker, "u3", Role.EMPLOYEE).build()
       );
 
       Sort sort = Sort.by("username").ascending();
@@ -359,6 +375,7 @@ class UserSpecificationsTests {
           UserSpecifications.byFilters(marker, null, null),
           PageRequest.of(0, 2, sort)
       );
+
       final Page<User> secondPage = userRepository.findAll(
           UserSpecifications.byFilters(marker, null, null),
           PageRequest.of(1, 2, sort)
@@ -366,10 +383,12 @@ class UserSpecificationsTests {
 
       assertEquals(3, firstPage.getTotalElements());
       assertEquals(2, firstPage.getTotalPages());
+
       assertEquals(
           List.of("a-" + marker, "b-" + marker),
           firstPage.getContent().stream().map(User::getUsername).toList()
       );
+
       assertEquals(
           List.of("c-" + marker),
           secondPage.getContent().stream().map(User::getUsername).toList()
@@ -377,7 +396,11 @@ class UserSpecificationsTests {
     }
   }
 
-  private Page<User> findUsers(String search, Role role, Boolean active) {
+  private Page<User> findUsers(
+      String search,
+      Role role,
+      Boolean active
+  ) {
     return userRepository.findAll(
         UserSpecifications.byFilters(search, role, active),
         Pageable.unpaged()
@@ -390,74 +413,23 @@ class UserSpecificationsTests {
     entityManager.clear();
   }
 
-  private static User user(
+  private static UserTestFactory.Builder userBuilder(
       String marker,
       String username,
       String emailLocalPart,
       Role role
   ) {
-    return buildUser(marker, username, emailLocalPart, null, role);
-  }
-
-  private static User userWithFullName(
-      String marker,
-      String username,
-      String emailLocalPart,
-      String fullName
-  ) {
-    return buildUser(
-        marker,
-        username,
-        emailLocalPart,
-        fullName,
-        Role.EMPLOYEE
-    );
-  }
-
-  private static User buildUser(
-      String marker,
-      String username,
-      String emailLocalPart,
-      String fullName,
-      Role role
-  ) {
-    String employeeSuffix = emailLocalPart.toUpperCase(Locale.ROOT);
-
-    if (employeeSuffix.length() > 6) {
-      employeeSuffix = employeeSuffix.substring(0, 6);
-    }
-
-    String employeeId = EMPLOYEE_ID_PREFIX
-        + marker
-        + "-"
-        + employeeSuffix;
-
-    var builder = UserTestFactory.userBuilder()
-        .withEmployeeId(employeeId)
+    return UserTestFactory.userBuilder("spec")
         .withUsername(username)
         .withEmail(emailLocalPart + domain(marker))
         .withRole(role);
-
-    if (fullName != null) {
-      builder.withFullName(fullName);
-    }
-
-    return builder.build();
-  }
-
-  private static User inactiveUser(
-      String marker,
-      String username,
-      String emailLocalPart,
-      Role role
-  ) {
-    User user = user(marker, username, emailLocalPart, role);
-    user.deactivate();
-    return user;
   }
 
   private static String roleUsername(Role role, String marker) {
-    return "r-" + role.name().substring(0, 3).toLowerCase(Locale.ROOT) + "-" + marker;
+    return "r-"
+        + role.name().substring(0, 3).toLowerCase(Locale.ROOT)
+        + "-"
+        + marker;
   }
 
   private static Set<String> ownedUsernames(Page<User> page, String marker) {
