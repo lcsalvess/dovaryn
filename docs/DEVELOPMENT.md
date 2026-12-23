@@ -388,7 +388,7 @@ For request examples, see the [API reference](API_REFERENCE.md).
 
 ## Testing
 
-The test suite runs against PostgreSQL using the `test` profile and the `dovaryn_test` database. Flyway applies the same versioned migrations used by the application, and Hibernate validates the resulting schema.
+Database-backed integration tests run against PostgreSQL using the `test` profile and the `dovaryn_test` database. Flyway applies the same versioned migrations used by the application, and Hibernate validates the resulting schema.
 
 Unlike the `local` and `prod` profiles, the `test` profile keeps Spring Boot-managed Flyway enabled. The Flyway dependencies are available at test scope and are not included in the production API runtime.
 
@@ -402,6 +402,19 @@ The test configuration uses:
 The `afterConnect.sql` callback remains available through `database/migration`, so test migrations use the same explicit `America/Sao_Paulo` session timezone.
 
 The production runtime privilege callback in `database/callback` is intentionally excluded from the normal `test` profile.
+
+### Test organization
+
+Test classes are organized by test scope and responsibility:
+
+- **`unit`** contains isolated tests for individual components and business rules. Dependencies are replaced with mocks or controlled test doubles whenever appropriate. These tests do not require the full application context or a database connection.
+- **`integration`** contains tests that verify interactions between application components and framework infrastructure. This includes Spring MVC slice tests (`@WebMvcTest`), full application context tests (`@SpringBootTest`), HTTP client tests using a local HTTP server, and PostgreSQL integration tests.
+- **`architecture`** contains ArchUnit tests that enforce architectural boundaries and dependency rules in production and test code.
+- **`support` packages** contain shared test fixtures, factories, cleanup utilities, configuration, and assertions. They are organized in shared or suite-specific support packages and are not an independent test category.
+
+Integration tests are further organized by domain and responsibility, keeping related scenarios together and making the test structure reflect the production application architecture.
+
+The test classification is based on the behavior and infrastructure exercised, not merely on the name of the production class being tested.
 
 ### Test database setup
 
@@ -542,6 +555,7 @@ The test suite contains more than 1,000 test methods, including parameterized te
 - **JSON coercion tests** that import `JacksonConfig` into a controller test slice and verify that wrongly typed fields are rejected.
 - **Validation tests** for CPF, account numbers, account digits, password size in bytes, password complexity (including passwords containing line breaks), and reserved usernames.
 - **Correlation ID filter tests** for ID generation, reuse, lowercase normalization, rejection of non-canonical values, and MDC cleanup.
-- **Other unit tests** for the global exception handler, database constraint mapping, pagination tie-breakers, the administrator bootstrap runner, and application startup.
+- **Other unit tests** for the global exception handler, database constraint mapping, pagination tie-breakers, and the administrator bootstrap runner.
+- **Application infrastructure integration tests** (`ApplicationExecutorTests`) for executor bean configuration and thread naming.
 
 The tests use the `test` Spring profile and the `dovaryn_test` database. They do not use an in-memory substitute for PostgreSQL.
