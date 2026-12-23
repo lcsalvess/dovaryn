@@ -279,7 +279,7 @@ The callback fails the Flyway migration operation if Flyway is not connected as 
 
 ### Privilege Verification
 
-The database constraints of V36 are verified by `SystemMigrationIdentityIntegrationTests`, which exercises them through JDBC (bypassing application validation) in transactions that are rolled back. `LegacyDatabaseUpgradeTests` verifies that upgrading a legacy database through V36 leaves exactly one canonical, inactive, passwordless `system_migration` user, the `dovaryn_core.trim_java(TEXT)` function, all three validated V36 constraints, the validated V11 inactivity constraint, the updated and validated V15 reserved-username constraint, and the enabled identity protection trigger.
+The database constraints of V36 are verified by `SystemMigrationIdentityTests`, which exercises them through JDBC (bypassing application validation) in transactions that are rolled back. `LegacyDatabaseUpgradeTests` verifies that upgrading a legacy database through V36 leaves exactly one canonical, inactive, passwordless `system_migration` user, the `dovaryn_core.trim_java(TEXT)` function, all three validated V36 constraints, the validated V11 inactivity constraint, the updated and validated V15 reserved-username constraint, and the enabled identity protection trigger.
 
 The runtime and migration role separation is verified in CI by `LeastPrivilegeSmokeTests`, which migrates an empty database as `dovaryn_migrator` and checks what `dovaryn_api` can and cannot do, including that new objects are closed by default, `trim_java(TEXT)` is executable by the runtime role but not by `PUBLIC`, its behavior matches Java's `String.trim()` for the tested character boundaries, and ledger and identity trigger functions cannot be executed directly by the runtime role.
 
