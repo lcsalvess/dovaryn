@@ -27,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Micrometer metrics for balance reconciliation: run duration, run outcome, reported discrepancies by type, and gauges for the last successful run timestamp and affected accounts.
 - Architecture tests (ArchUnit) enforcing package cycle prevention, entity boundaries, and service dependency boundaries.
 - Semantic pull request title validation in CI.
-- Integration tests for the V36 identity constraints (`SystemMigrationIdentityIntegrationTests`, including rejection of a password on `system_migration`), an extended legacy upgrade test covering V36, and a login test confirming that `system_migration` cannot authenticate and receives the generic invalid-credentials response.
+- Integration tests for the V36 identity constraints (`SystemMigrationIdentityTests`, including rejection of a password on `system_migration`), an extended legacy upgrade test covering V36, and a login test confirming that `system_migration` cannot authenticate and receives the generic invalid-credentials response.
 
 ### Changed
 

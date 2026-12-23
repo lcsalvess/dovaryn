@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
  * Tests {@link OpenApiConfig} directly, without a Spring context.
  * The response and schema customizers have their own test classes.
  */
-@DisplayName("OpenApiConfig")
+@DisplayName("OpenAPI configuration")
 class OpenApiConfigTests {
 
   private static final String APPLICATION_VERSION = "1.0.0";
