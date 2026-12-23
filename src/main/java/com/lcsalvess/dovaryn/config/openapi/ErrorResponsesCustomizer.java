@@ -2,6 +2,7 @@ package com.lcsalvess.dovaryn.config.openapi;
 
 import static com.lcsalvess.dovaryn.config.openapi.OpenApiConstants.JSON_MEDIA_TYPE;
 
+import com.lcsalvess.dovaryn.api.ApiRouteCatalog;
 import com.lcsalvess.dovaryn.dto.response.exception.ApiErrorResponse;
 import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
 import io.swagger.v3.oas.models.Components;
@@ -29,8 +30,6 @@ import org.springframework.stereotype.Component;
 @Component
 @Order(OpenApiConstants.Order.ERROR_RESPONSES)
 public class ErrorResponsesCustomizer implements OpenApiCustomizer {
-
-  private static final String LOGIN_PATH = "/api/v1/auth/login";
 
   @Override
   public void customise(OpenAPI openApi) {
@@ -71,7 +70,7 @@ public class ErrorResponsesCustomizer implements OpenApiCustomizer {
       Operation operation
   ) {
     boolean isPublicLogin =
-        LOGIN_PATH.equals(path)
+        ApiRouteCatalog.AUTH_LOGIN_PATH.equals(path)
             && PathItem.HttpMethod.POST.equals(httpMethod);
 
     if (!isPublicLogin) {

@@ -1,5 +1,6 @@
 package com.lcsalvess.dovaryn.web.audit.request;
 
+import com.lcsalvess.dovaryn.api.ApiRouteCatalog;
 import java.util.Set;
 
 /**
@@ -11,8 +12,6 @@ import java.util.Set;
  * ignored.
  */
 public final class AuditRequestSelectionPolicy {
-
-  private static final String LOGIN_PATH = "/api/v1/auth/login";
 
   private static final int TOO_MANY_REQUESTS = 429;
 
@@ -46,7 +45,8 @@ public final class AuditRequestSelectionPolicy {
       return false;
     }
 
-    if ("POST".equals(method) && LOGIN_PATH.equals(path)) {
+    if ("POST".equals(method)
+        && ApiRouteCatalog.AUTH_LOGIN_PATH.equals(path)) {
       /*
        * LOGIN_BLOCKED is already deduplicated by AuditTrailRecorder.
        * Recording every HTTP 429 here would bypass that protection.

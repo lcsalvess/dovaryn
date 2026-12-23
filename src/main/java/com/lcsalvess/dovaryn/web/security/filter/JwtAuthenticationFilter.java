@@ -1,5 +1,6 @@
 package com.lcsalvess.dovaryn.web.security.filter;
 
+import com.lcsalvess.dovaryn.api.ApiRouteCatalog;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtClaims;
@@ -49,12 +50,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
    * The only route excluded by this filter: it must match the route permitted
    * by {@code permitAll} in {@code SecurityConfig}. This ensures that an
    * expired token resent with a login request does not prevent new
-   * authentication, while all other routes under {@code /api/v1/auth/}
-   * continue to pass through the filter.
+   * authentication, while all other authentication endpoints continue to
+   * pass through the filter.
    */
   private static final PathPatternRequestMatcher LOGIN_REQUEST_MATCHER =
       PathPatternRequestMatcher.withDefaults()
-          .matcher(HttpMethod.POST, "/api/v1/auth/login");
+          .matcher(HttpMethod.POST, ApiRouteCatalog.AUTH_LOGIN_PATH);
 
   private final JwtService jwtService;
   private final CustomUserDetailsService userDetailsService;
