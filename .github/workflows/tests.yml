@@ -320,7 +320,7 @@ jobs:
         if: always() && matrix.postgres_version == '18' && hashFiles('target/site/jacoco/index.html') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: jacoco-coverage-report-postgres-18
+          name: jacoco-coverage-report-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_number) }}-attempt-${{ github.run_attempt }}
           path: target/site/jacoco/
           if-no-files-found: error
           retention-days: 14
@@ -329,7 +329,7 @@ jobs:
         if: always() && matrix.postgres_version == '18' && hashFiles('target/spotbugsXml.xml') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spotbugs-report-postgres-18
+          name: spotbugs-report-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_number) }}-attempt-${{ github.run_attempt }}
           path: target/spotbugsXml.xml
           if-no-files-found: error
           retention-days: 14
