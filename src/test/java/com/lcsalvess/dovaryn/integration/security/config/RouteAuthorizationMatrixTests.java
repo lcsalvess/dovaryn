@@ -1,22 +1,14 @@
-package com.lcsalvess.dovaryn.unit.config.security;
+package com.lcsalvess.dovaryn.integration.security.config;
 
+import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.USERNAME;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.lcsalvess.dovaryn.api.ApiRouteCatalog;
-import com.lcsalvess.dovaryn.config.security.JwtServiceConfiguration;
-import com.lcsalvess.dovaryn.config.security.SecurityConfig;
 import com.lcsalvess.dovaryn.entity.user.Role;
 import com.lcsalvess.dovaryn.entity.user.User;
-import com.lcsalvess.dovaryn.properties.security.JwtProperties;
-import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
-import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
-import com.lcsalvess.dovaryn.support.config.ExceptionHandlersConfig;
-import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
-import com.lcsalvess.dovaryn.web.security.handler.RestAccessDeniedHandler;
-import com.lcsalvess.dovaryn.web.security.handler.RestAuthenticationEntryPoint;
-import com.lcsalvess.support.security.SecurityProbeController;
+import com.lcsalvess.dovaryn.integration.security.config.support.AbstractSecurityConfigWebMvcTest;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -26,55 +18,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 
 /**
- * Tests the authorization matrix configured by {@link SecurityConfig}.
- *
- * <p>Uses the real Spring Security filter chain and JWT authentication.
- * Only the user details service is replaced with a mock. Each rule below
- * declares the roles allowed on a group of routes; every other role is
- * expected to be forbidden, and anonymous requests unauthorized.
+ * Route authorization matrix: roles not listed in a rule get 403,
+ * anonymous requests get 401.
  */
-@WebMvcTest(controllers = SecurityProbeController.class)
-@EnableWebSecurity
-@EnableConfigurationProperties(JwtProperties.class)
-@Import({
-    SecurityConfig.class,
-    JwtServiceConfiguration.class,
-    RestAuthenticationEntryPoint.class,
-    RestAccessDeniedHandler.class,
-    ExceptionHandlersConfig.class,
-    SecurityProbeController.class
-})
+@DisplayName("Security route authorization matrix")
 @ActiveProfiles("test")
-@TestPropertySource(properties = {
-    "spring.flyway.enabled=false",
-
-    "springdoc.api-docs.enabled=true",
-    "springdoc.swagger-ui.enabled=true",
-
-    "core.security.jwt.secret=" + SecurityConfigRouteAuthorizationTests.SECRET,
-    "core.security.jwt.expiration=3600"
-})
-@DisplayName("Security route authorization")
-class SecurityConfigRouteAuthorizationTests {
-
-  static final String SECRET =
-      "dW1hLWNoYXZlLXNlY3JldGEtY29tLXBlbG8tbWVub3MtMzItYnl0ZXM=";
-
-  private static final String USERNAME = "security.route.test";
+class RouteAuthorizationMatrixTests extends AbstractSecurityConfigWebMvcTest {
 
   private static final String ADMIN_PROBE_PATH =
       ApiRouteCatalog.USERS_PATH + "/security-probe";
@@ -82,10 +37,15 @@ class SecurityConfigRouteAuthorizationTests {
   private static final String UNLISTED_PATH =
       ApiRouteCatalog.API_BASE_PATH + "/unlisted-probe";
 
-  private static final Set<Role> ALL_ROLES = EnumSet.allOf(Role.class);
-  private static final Set<Role> NO_ROLES = Set.of();
+  private static final Set<Role> ALL_ROLES =
+      EnumSet.allOf(Role.class);
 
-  /** Routes that require authentication, with the roles allowed on them. */
+  private static final Set<Role> NO_ROLES =
+      Set.of();
+
+  /**
+   * Routes that require authentication, with the roles allowed on them.
+   */
   private static final List<Rule> PROTECTED_RULES = List.of(
       rule(Set.of(Role.EMPLOYEE),
           route("POST", ApiRouteCatalog.CLIENTS_PATH),
@@ -94,10 +54,7 @@ class SecurityConfigRouteAuthorizationTests {
           route("PATCH", ApiRouteCatalog.CLIENTS_PATH + "/probe"),
           route("POST", ApiRouteCatalog.ACCOUNTS_PATH),
           route("GET", ApiRouteCatalog.ACCOUNTS_PATH),
-          route(
-              "GET",
-              ApiRouteCatalog.ACCOUNTS_PATH + "/probe/transactions"
-          ),
+          route("GET", ApiRouteCatalog.ACCOUNTS_PATH + "/probe/transactions"),
           route("PATCH", ApiRouteCatalog.ACCOUNTS_PATH + "/probe"),
           route("POST", ApiRouteCatalog.TRANSACTION_DEPOSITS_PATH),
           route("POST", ApiRouteCatalog.TRANSACTION_WITHDRAWALS_PATH),
@@ -124,12 +81,13 @@ class SecurityConfigRouteAuthorizationTests {
           route("PATCH", ApiRouteCatalog.AUTH_PASSWORD_PATH),
           route("GET", ApiRouteCatalog.USERS_ME_PATH)
       ),
-      // Anything not explicitly authorized is denied, and OpenAPI
-      // documentation is never exposed outside the local profile.
+      // Unlisted routes and OpenAPI documentation are denied.
       rule(NO_ROLES,
           route("GET", UNLISTED_PATH),
           route("GET", ApiRouteCatalog.SWAGGER_UI_HTML_PATH),
-          route("GET", ApiRouteCatalog.API_DOCS_PATH)
+          route("GET", ApiRouteCatalog.API_DOCS_PATH),
+          route("GET", "/swagger-ui/index.html"),
+          route("GET", ApiRouteCatalog.API_DOCS_PATH + "/swagger-config")
       )
   );
 
@@ -137,15 +95,6 @@ class SecurityConfigRouteAuthorizationTests {
       route("GET", ApiRouteCatalog.ACTUATOR_HEALTH_LIVENESS_PATH),
       route("GET", ApiRouteCatalog.ACTUATOR_HEALTH_READINESS_PATH)
   );
-
-  @Autowired
-  private MockMvc mockMvc;
-
-  @Autowired
-  private JwtService jwtService;
-
-  @MockitoBean
-  private CustomUserDetailsService userDetailsService;
 
   @ParameterizedTest(name = "{0} {1} {2}")
   @MethodSource("allowedCases")
@@ -234,17 +183,6 @@ class SecurityConfigRouteAuthorizationTests {
                 .header(HttpHeaders.AUTHORIZATION, bearer(user))
         )
         .andExpect(expected);
-  }
-
-  private String bearer(User user) {
-    return "Bearer " + jwtService.generateToken(user);
-  }
-
-  private static User createUser(Role role) {
-    return UserTestFactory.userBuilder()
-        .withUsername(USERNAME)
-        .withRole(role)
-        .build();
   }
 
   private static Route route(String method, String path) {
