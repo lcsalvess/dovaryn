@@ -1,9 +1,9 @@
 package com.lcsalvess.dovaryn.integration.transaction.constraints;
 
+import static com.lcsalvess.dovaryn.support.database.AppendOnlyDatabaseAssertions.assertAppendOnly;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lcsalvess.dovaryn.entity.account.Account;
 import com.lcsalvess.dovaryn.entity.account.CheckingAccount;
@@ -26,9 +26,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @DisplayName("Transaction constraints integration")
 class TransactionConstraintIntegrationTests
     extends AbstractTransactionIntegrationTest {
-
-  private static final String APPEND_ONLY_MESSAGE =
-      "transactions is append-only";
 
   @Autowired
   private JdbcTemplate jdbcTemplate;
@@ -265,7 +262,7 @@ class TransactionConstraintIntegrationTests
         )
     );
 
-    assertAppendOnly(exception);
+    assertAppendOnly(exception, "transactions");
     assertEquals(1, countTransactions(checkingAccount));
   }
 
@@ -290,7 +287,7 @@ class TransactionConstraintIntegrationTests
         )
     );
 
-    assertAppendOnly(exception);
+    assertAppendOnly(exception, "transactions");
     assertEquals(1, countTransactions(checkingAccount));
   }
 
@@ -316,7 +313,7 @@ class TransactionConstraintIntegrationTests
         )
     );
 
-    assertAppendOnly(exception);
+    assertAppendOnly(exception, "transactions");
     assertEquals(1, countTransactions(checkingAccount));
   }
 
@@ -324,17 +321,17 @@ class TransactionConstraintIntegrationTests
   @DisplayName("Should validate transaction integrity constraints")
   void shouldValidateTransactionIntegrityConstraints() {
     Integer validatedConstraints = jdbcTemplate.queryForObject(
-            """
-            SELECT COUNT(*)
-            FROM pg_constraint
-            WHERE conrelid = 'dovaryn_core.transactions'::regclass
-              AND contype = 'c'
-              AND conname IN (
-                  'ck_transactions_amount_max',
-                  'ck_transactions_transfer_code'
-              )
-              AND convalidated = TRUE
-            """,
+        """
+        SELECT COUNT(*)
+        FROM pg_constraint
+        WHERE conrelid = 'dovaryn_core.transactions'::regclass
+          AND contype = 'c'
+          AND conname IN (
+              'ck_transactions_amount_max',
+              'ck_transactions_transfer_code'
+          )
+          AND convalidated = TRUE
+        """,
         Integer.class
     );
 
@@ -351,14 +348,6 @@ class TransactionConstraintIntegrationTests
     return total == null ? 0 : total;
   }
 
-  private void assertAppendOnly(DataAccessException exception) {
-    assertTrue(
-        exception.getMessage().contains(APPEND_ONLY_MESSAGE),
-        "The statement failed for another reason: "
-            + exception.getMessage()
-    );
-  }
-
   private void insertTransaction(
       TransactionType type,
       BigDecimal amount,
@@ -369,32 +358,32 @@ class TransactionConstraintIntegrationTests
       LocalDate yieldDate
   ) {
     jdbcTemplate.update(
-            """
-            INSERT INTO transactions (
-                amount,
-                created_at,
-                transaction_type,
-                account_id,
-                transaction_code,
-                transfer_code,
-                performed_by_user_id,
-                performed_by_system,
-                balance_after,
-                yield_date
-            )
-            VALUES (
-                ?,
-                CURRENT_TIMESTAMP,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?
-            )
-            """,
+        """
+        INSERT INTO transactions (
+            amount,
+            created_at,
+            transaction_type,
+            account_id,
+            transaction_code,
+            transfer_code,
+            performed_by_user_id,
+            performed_by_system,
+            balance_after,
+            yield_date
+        )
+        VALUES (
+            ?,
+            CURRENT_TIMESTAMP,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?
+        )
+        """,
         amount,
         type.name(),
         account.getId(),
