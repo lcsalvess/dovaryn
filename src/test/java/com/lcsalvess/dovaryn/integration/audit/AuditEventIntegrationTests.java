@@ -1,9 +1,9 @@
 package com.lcsalvess.dovaryn.integration.audit;
 
+import static com.lcsalvess.dovaryn.support.database.AppendOnlyDatabaseAssertions.assertAppendOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.event.account.AccountOperationEvent;
@@ -43,8 +43,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ActiveProfiles("test")
 @SpringBootTest
 class AuditEventIntegrationTests {
-
-  private static final String APPEND_ONLY_MESSAGE = "append-only";
 
   @Autowired
   private JdbcTemplate jdbcTemplate;
@@ -95,7 +93,7 @@ class AuditEventIntegrationTests {
         })
     );
 
-    assertAppendOnly(exception);
+    assertAppendOnly(exception, "audit_events");
     assertEquals(0, countByEntityId(entityId));
   }
 
@@ -116,7 +114,7 @@ class AuditEventIntegrationTests {
         })
     );
 
-    assertAppendOnly(exception);
+    assertAppendOnly(exception, "audit_events");
     assertEquals(0, countByEntityId(entityId));
   }
 
@@ -136,7 +134,7 @@ class AuditEventIntegrationTests {
         )
     );
 
-    assertAppendOnly(exception);
+    assertAppendOnly(exception, "audit_events");
   }
 
   @Test
@@ -308,23 +306,6 @@ class AuditEventIntegrationTests {
     );
 
     return count == null ? 0 : count;
-  }
-
-  private void assertAppendOnly(DataAccessException exception) {
-    Throwable cause = exception;
-
-    while (cause != null) {
-      String message = cause.getMessage();
-
-      if (message != null && message.contains(APPEND_ONLY_MESSAGE)) {
-        return;
-      }
-
-      cause = cause.getCause();
-    }
-
-    fail("The statement failed for another reason: "
-        + exception.getMessage());
   }
 
   private String uniqueEntityId() {
