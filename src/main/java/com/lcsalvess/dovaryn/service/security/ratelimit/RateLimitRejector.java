@@ -67,9 +67,9 @@ final class RateLimitRejector {
       Duration wait
   ) {
     Map<RateLimitScope, Counter> byScope =
-        rejectionCounters.get(operation);
+        rejectionCounters.getOrDefault(operation, Map.of());
 
-    Counter counter = byScope == null ? null : byScope.get(scope);
+    Counter counter = byScope.get(scope);
 
     if (counter == null) {
       throw new IllegalStateException(
