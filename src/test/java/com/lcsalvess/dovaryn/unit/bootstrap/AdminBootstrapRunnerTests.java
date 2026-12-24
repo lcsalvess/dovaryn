@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -151,10 +150,7 @@ class AdminBootstrapRunnerTests {
 
       assertEquals(INACTIVE_ADMINISTRATORS_ERROR_MESSAGE, exception.getMessage());
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verifyNoMoreInteractions(userRepository);
-      verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
+      verifyNoAdministratorCreated();
     }
   }
 
@@ -173,15 +169,11 @@ class AdminBootstrapRunnerTests {
         String password) {
 
       configure(fullName, username, email, password, false);
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
+      givenNoAdministrator();
 
       runner.run();
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verifyNoMoreInteractions(userRepository);
-      verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
+      verifyNoAdministratorCreated();
     }
 
     @ParameterizedTest(name = "{0}")
@@ -195,8 +187,7 @@ class AdminBootstrapRunnerTests {
         String password) {
 
       configure(fullName, username, email, password, true);
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
+      givenNoAdministrator();
 
       IllegalStateException exception =
           assertThrows(IllegalStateException.class, () -> runner.run());
@@ -206,10 +197,7 @@ class AdminBootstrapRunnerTests {
       assertTrue(exception.getMessage().contains("ADMIN_EMAIL"));
       assertTrue(exception.getMessage().contains("ADMIN_PASSWORD"));
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verifyNoMoreInteractions(userRepository);
-      verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
+      verifyNoAdministratorCreated();
     }
   }
 
@@ -229,8 +217,7 @@ class AdminBootstrapRunnerTests {
         String expectedMessage) {
 
       configure(fullName, username, email, password, false);
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
+      givenNoAdministrator();
 
       IllegalStateException exception =
           assertThrows(IllegalStateException.class, () -> runner.run());
@@ -238,10 +225,7 @@ class AdminBootstrapRunnerTests {
       assertTrue(exception.getMessage().startsWith(INVALID_CREDENTIALS_PREFIX));
       assertTrue(exception.getMessage().contains(expectedMessage));
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verifyNoMoreInteractions(userRepository);
-      verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
+      verifyNoAdministratorCreated();
     }
 
     @Test
@@ -256,26 +240,21 @@ class AdminBootstrapRunnerTests {
           shortPassword,
           false
       );
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
+      givenNoAdministrator();
 
       IllegalStateException exception =
           assertThrows(IllegalStateException.class, () -> runner.run());
 
       assertFalse(exception.getMessage().contains(shortPassword));
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verifyNoMoreInteractions(userRepository);
-      verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
+      verifyNoAdministratorCreated();
     }
 
     @Test
     @DisplayName("Should report every violation at once")
     void shouldReportAllViolations() {
       configure("12345", "x".repeat(21), "invalid", "short", false);
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
+      givenNoAdministrator();
 
       IllegalStateException exception =
           assertThrows(IllegalStateException.class, () -> runner.run());
@@ -288,10 +267,7 @@ class AdminBootstrapRunnerTests {
       assertTrue(exception.getMessage()
           .contains(ValidationMessages.PASSWORD_TOO_SHORT_OR_LONG));
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verifyNoMoreInteractions(userRepository);
-      verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
+      verifyNoAdministratorCreated();
     }
   }
 
@@ -311,28 +287,12 @@ class AdminBootstrapRunnerTests {
           password,
           true
       );
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
-      when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
+      givenNoAdministrator();
+      givenCreationDependencies(password);
 
       runner.run();
 
-      ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
-
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(password);
-      verify(adminBootstrapService).create(captor.capture());
-      verifyNoMoreInteractions(
-          userRepository,
-          employeeIdGenerator,
-          passwordEncoder,
-          adminBootstrapService
-      );
-
-      User saved = captor.getValue();
+      User saved = verifyAdministratorCreated(password);
 
       assertEquals(VALID_EMPLOYEE_ID, saved.getEmployeeId());
       assertEquals(EXPECTED_ADMINISTRATOR_ROOT_FULL_NAME, saved.getFullName());
@@ -343,78 +303,10 @@ class AdminBootstrapRunnerTests {
       assertEquals(UserType.HUMAN, saved.getUserType());
     }
 
-    @Test
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(PROVIDER + "acceptedCredentials")
     @DisplayName("Should create the administrator when the bootstrap is not required")
-    void shouldCreateAdministratorWhenNotRequired() {
-      final String password = PasswordTestSupport.newValidPassword();
-
-      configure(
-          VALID_ADMINISTRATOR_ROOT_FULL_NAME,
-          VALID_USERNAME,
-          VALID_EMAIL,
-          password,
-          false
-      );
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
-      when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
-
-      runner.run();
-
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(password);
-      verify(adminBootstrapService).create(any(User.class));
-      verifyNoMoreInteractions(
-          userRepository,
-          employeeIdGenerator,
-          passwordEncoder,
-          adminBootstrapService
-      );
-    }
-
-    @Test
-    @DisplayName("Should accept a password with exactly 64 characters")
-    void shouldAcceptPasswordWithExactlyMaxCharacters() {
-      final String password = "Aa1!" + "a".repeat(60);
-
-      assertEquals(64, password.length());
-
-      configure(
-          VALID_ADMINISTRATOR_ROOT_FULL_NAME,
-          VALID_USERNAME,
-          VALID_EMAIL,
-          password,
-          false
-      );
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
-      when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
-
-      runner.run();
-
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(password);
-      verify(adminBootstrapService).create(any(User.class));
-      verifyNoMoreInteractions(
-          userRepository,
-          employeeIdGenerator,
-          passwordEncoder,
-          adminBootstrapService
-      );
-    }
-
-    @Test
-    @DisplayName("Should accept a username with exactly 20 characters")
-    void shouldAcceptUsernameWithExactlyMaxLength() {
-      final String username = "a".repeat(20);
-      final String password = PasswordTestSupport.newValidPassword();
-
+    void shouldAcceptCredentials(String scenario, String username, String password) {
       configure(
           VALID_ADMINISTRATOR_ROOT_FULL_NAME,
           username,
@@ -422,28 +314,37 @@ class AdminBootstrapRunnerTests {
           password,
           false
       );
-      when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
-      when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
-      when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
-      when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
+      givenNoAdministrator();
+      givenCreationDependencies(password);
 
       runner.run();
 
-      verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
-      verify(userRepository).existsByRole(Role.ADMIN);
-      verify(employeeIdGenerator).generate();
-      verify(passwordEncoder).encode(password);
-      verify(adminBootstrapService).create(any(User.class));
-      verifyNoMoreInteractions(
-          userRepository,
-          employeeIdGenerator,
-          passwordEncoder,
-          adminBootstrapService
-      );
+      verifyAdministratorCreated(password);
     }
   }
 
   // ---------- providers ----------
+
+  @SuppressWarnings("unused")
+  static Stream<Arguments> acceptedCredentials() {
+    return Stream.of(
+        Arguments.of(
+            "regular credentials",
+            VALID_USERNAME,
+            PasswordTestSupport.newValidPassword()
+        ),
+        Arguments.of(
+            "password with exactly 64 characters",
+            VALID_USERNAME,
+            "Aa1!" + "a".repeat(60)
+        ),
+        Arguments.of(
+            "username with exactly 20 characters",
+            "a".repeat(20),
+            PasswordTestSupport.newValidPassword()
+        )
+    );
+  }
 
   @SuppressWarnings("unused")
   static Stream<Arguments> missingCredentials() {
@@ -640,5 +541,40 @@ class AdminBootstrapRunnerTests {
         properties,
         adminBootstrapService
     );
+  }
+
+  private void givenNoAdministrator() {
+    when(userRepository.existsByRoleAndActiveTrue(Role.ADMIN)).thenReturn(false);
+    when(userRepository.existsByRole(Role.ADMIN)).thenReturn(false);
+  }
+
+  private void givenCreationDependencies(String password) {
+    when(employeeIdGenerator.generate()).thenReturn(VALID_EMPLOYEE_ID);
+    when(passwordEncoder.encode(password)).thenReturn(ENCODED_PASSWORD);
+  }
+
+  private User verifyAdministratorCreated(String password) {
+    ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+
+    verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
+    verify(userRepository).existsByRole(Role.ADMIN);
+    verify(employeeIdGenerator).generate();
+    verify(passwordEncoder).encode(password);
+    verify(adminBootstrapService).create(captor.capture());
+    verifyNoMoreInteractions(
+        userRepository,
+        employeeIdGenerator,
+        passwordEncoder,
+        adminBootstrapService
+    );
+
+    return captor.getValue();
+  }
+
+  private void verifyNoAdministratorCreated() {
+    verify(userRepository).existsByRoleAndActiveTrue(Role.ADMIN);
+    verify(userRepository).existsByRole(Role.ADMIN);
+    verifyNoMoreInteractions(userRepository);
+    verifyNoInteractions(employeeIdGenerator, passwordEncoder, adminBootstrapService);
   }
 }
