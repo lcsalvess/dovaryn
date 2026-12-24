@@ -8,33 +8,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import com.lcsalvess.dovaryn.entity.audit.AuditActorType;
-import com.lcsalvess.dovaryn.entity.audit.AuditEntityType;
-import com.lcsalvess.dovaryn.entity.audit.AuditEvent;
-import com.lcsalvess.dovaryn.entity.audit.AuditEventType;
-import com.lcsalvess.dovaryn.entity.audit.AuditOutcome;
 import com.lcsalvess.dovaryn.entity.user.Role;
 import com.lcsalvess.dovaryn.entity.user.User;
-import com.lcsalvess.dovaryn.repository.UserRepository;
-import com.lcsalvess.dovaryn.repository.audit.AuditEventRepository;
+import com.lcsalvess.dovaryn.integration.audit.snapshot.support.SnapshotTestSupport;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import com.lcsalvess.dovaryn.support.security.PasswordTestSupport;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -46,11 +34,9 @@ import org.springframework.test.web.servlet.ResultActions;
  * only its own events carry. The snapshots of the auditors created here are
  * removed after each test.
  */
-@ActiveProfiles("test")
-@SpringBootTest
 @AutoConfigureMockMvc
 @DisplayName("Audit event snapshot endpoint integration")
-class SnapshotEndpointTests {
+class SnapshotEndpointTests extends SnapshotTestSupport {
 
   // Documentation range (RFC 5737): rate-limit bucket reserved for this test.
   private static final String CLIENT_IP = "198.51.100.79";
@@ -59,42 +45,19 @@ class SnapshotEndpointTests {
   private static final String AUDIT_PATH = "/api/v1/audit-events";
   private static final String SNAPSHOT_HEADER = "X-Audit-Snapshot";
 
-  private final List<Long> createdAuditorIds = new ArrayList<>();
-
   @Autowired
   private MockMvc mockMvc;
 
   @Autowired
-  private UserRepository userRepository;
-
-  @Autowired
-  private AuditEventRepository auditEventRepository;
-
-  @Autowired
   private PasswordEncoder passwordEncoder;
-
-  @Autowired
-  private JdbcTemplate jdbcTemplate;
 
   private String entityId;
   private String auditorPassword;
 
   @BeforeEach
   void setUp() {
-    createdAuditorIds.clear();
     entityId = "snapshot-e2e-" + UUID.randomUUID();
     auditorPassword = PasswordTestSupport.newValidPassword();
-  }
-
-  @AfterEach
-  void tearDown() {
-    for (Long auditorId : createdAuditorIds) {
-      jdbcTemplate.update(
-          "DELETE FROM audit_event_query_snapshots "
-              + "WHERE actor_user_id = ?",
-          auditorId
-      );
-    }
   }
 
   @Test
@@ -104,7 +67,7 @@ class SnapshotEndpointTests {
     final String token = login(auditor);
 
     final Instant baseTime = Instant.now().minusSeconds(120);
-    persistEvents(auditor, baseTime, 3);
+    persistEvents(auditor, entityId, baseTime, 3);
 
     final ResultActions first = search(token, null, 0, 2)
         .andExpect(status().isOk())
@@ -115,7 +78,7 @@ class SnapshotEndpointTests {
     assertNotNull(snapshot);
 
     // A matching event committed after the snapshot was created.
-    persistEvents(auditor, baseTime.plusSeconds(30), 1);
+    persistEvents(auditor, entityId, baseTime.plusSeconds(30), 1);
 
     search(token, snapshot, 1, 2)
         .andExpect(status().isOk())
@@ -137,7 +100,7 @@ class SnapshotEndpointTests {
     final User auditor = createAuditor();
     final String token = login(auditor);
 
-    persistEvents(auditor, Instant.now().minusSeconds(120), 3);
+    persistEvents(auditor, entityId, Instant.now().minusSeconds(120), 3);
 
     final String snapshot = snapshotOf(
         search(token, null, 0, 2).andExpect(status().isOk())
@@ -155,7 +118,7 @@ class SnapshotEndpointTests {
     final User auditor = createAuditor();
     final String token = login(auditor);
 
-    persistEvents(auditor, Instant.now().minusSeconds(120), 2);
+    persistEvents(auditor, entityId, Instant.now().minusSeconds(120), 2);
 
     final String snapshot = snapshotOf(
         search(token, null, 0, 2).andExpect(status().isOk())
@@ -179,7 +142,7 @@ class SnapshotEndpointTests {
     final String ownerToken = login(owner);
     final String otherToken = login(other);
 
-    persistEvents(owner, Instant.now().minusSeconds(120), 2);
+    persistEvents(owner, entityId, Instant.now().minusSeconds(120), 2);
 
     final String snapshot = snapshotOf(
         search(ownerToken, null, 0, 2).andExpect(status().isOk())
@@ -227,18 +190,15 @@ class SnapshotEndpointTests {
     return result.andReturn().getResponse().getHeader(SNAPSHOT_HEADER);
   }
 
-  private User createAuditor() {
-    final User auditor = userRepository.save(
+  @Override
+  protected User createAuditor() {
+    return saveAuditor(
         UserTestFactory.userBuilder("e2e")
             .withFullName("End-to-End Test Auditor")
             .withPassword(auditorPassword, passwordEncoder)
             .withRole(Role.AUDITOR)
             .build()
     );
-
-    createdAuditorIds.add(auditor.getId());
-
-    return auditor;
   }
 
   private String login(User user) throws Exception {
@@ -261,21 +221,5 @@ class SnapshotEndpointTests {
         .getContentAsString();
 
     return JsonPath.read(json, "$.token");
-  }
-
-  private void persistEvents(User actor, Instant baseTime, int quantity) {
-    for (int index = 0; index < quantity; index++) {
-      auditEventRepository.save(AuditEvent.create(
-          AuditEventType.USER_CREATED,
-          AuditOutcome.SUCCESS,
-          AuditActorType.USER,
-          actor.getId(),
-          actor.getUsername(),
-          AuditEntityType.USER,
-          entityId,
-          UUID.randomUUID(),
-          baseTime.plusSeconds(index)
-      ));
-    }
   }
 }
