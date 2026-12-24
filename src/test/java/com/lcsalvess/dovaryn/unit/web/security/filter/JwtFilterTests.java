@@ -14,15 +14,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtClaims;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import com.lcsalvess.dovaryn.web.audit.request.AuditRequestAttributes;
 import com.lcsalvess.dovaryn.web.security.filter.JwtAuthenticationFilter;
 import com.lcsalvess.dovaryn.web.security.handler.RestAuthenticationEntryPoint;
@@ -35,9 +33,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -80,9 +78,10 @@ class JwtFilterTests {
   private MockHttpServletRequest request;
   private MockHttpServletResponse response;
 
-  private Logger logger;
-  private Level previousLogLevel;
-  private ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(JwtAuthenticationFilter.class)
+          .withLevel(Level.ERROR);
 
   @BeforeEach
   void setUp() {
@@ -96,27 +95,10 @@ class JwtFilterTests {
 
     request = new MockHttpServletRequest();
     response = new MockHttpServletResponse();
-
-    logger = (Logger) LoggerFactory.getLogger(
-        JwtAuthenticationFilter.class
-    );
-
-    previousLogLevel = logger.getLevel();
-    logger.setLevel(Level.ERROR);
-
-    logAppender = new ListAppender<>();
-    logAppender.setContext((LoggerContext) LoggerFactory.getILoggerFactory());
-    logAppender.start();
-
-    logger.addAppender(logAppender);
   }
 
   @AfterEach
   void tearDown() {
-    logger.detachAppender(logAppender);
-    logAppender.stop();
-    logger.setLevel(previousLogLevel);
-
     SecurityContextHolder.clearContext();
   }
 
@@ -549,9 +531,7 @@ class JwtFilterTests {
   }
 
   private ILoggingEvent lastErrorEvent() {
-    List<ILoggingEvent> errorEvents = logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(Level.ERROR))
-        .toList();
+    List<ILoggingEvent> errorEvents = logs.events(Level.ERROR);
 
     assertEquals(1, errorEvents.size());
 

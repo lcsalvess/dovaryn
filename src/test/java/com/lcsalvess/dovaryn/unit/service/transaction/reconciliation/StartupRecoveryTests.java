@@ -10,21 +10,19 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationJob;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationStartupRecovery;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SyncTaskExecutor;
 
 @ExtendWith(MockitoExtension.class)
@@ -39,8 +37,9 @@ class StartupRecoveryTests {
 
   private BalanceReconciliationStartupRecovery startupRecovery;
 
-  private Logger startupRecoveryLogger;
-  private ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(BalanceReconciliationStartupRecovery.class);
 
   @BeforeEach
   void setUp() {
@@ -54,22 +53,6 @@ class StartupRecoveryTests {
         return super.waitBeforeRetry(0L);
       }
     };
-
-    startupRecoveryLogger =
-        (Logger) LoggerFactory.getLogger(
-            BalanceReconciliationStartupRecovery.class
-        );
-
-    logAppender = new ListAppender<>();
-    logAppender.start();
-
-    startupRecoveryLogger.addAppender(logAppender);
-  }
-
-  @AfterEach
-  void tearDown() {
-    startupRecoveryLogger.detachAppender(logAppender);
-    logAppender.stop();
   }
 
   @Nested
@@ -265,9 +248,7 @@ class StartupRecoveryTests {
   }
 
   private List<ILoggingEvent> eventsAt(Level level) {
-    return logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(level))
-        .toList();
+    return logs.events(level);
   }
 
   private void assertSanitizedLog(ILoggingEvent event) {

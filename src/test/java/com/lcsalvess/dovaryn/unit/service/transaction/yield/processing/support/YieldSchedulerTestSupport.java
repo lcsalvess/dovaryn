@@ -9,9 +9,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.context.correlation.CorrelationIdContext;
 import com.lcsalvess.dovaryn.entity.account.AccountStatus;
 import com.lcsalvess.dovaryn.entity.account.SavingsAccount;
@@ -25,6 +23,7 @@ import com.lcsalvess.dovaryn.service.transaction.yield.processing.DailyYieldAcco
 import com.lcsalvess.dovaryn.service.transaction.yield.processing.DailyYieldRunFinalizer;
 import com.lcsalvess.dovaryn.service.transaction.yield.processing.DailyYieldScheduler;
 import com.lcsalvess.dovaryn.support.factory.account.AccountTestFactory;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -35,9 +34,9 @@ import java.util.Locale;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
@@ -87,11 +86,13 @@ public abstract class YieldSchedulerTestSupport {
   protected DailyYieldRunFinalizer runFinalizer;
   protected DailyYieldScheduler scheduler;
 
-  protected Logger schedulerLogger;
-  protected Logger accountProcessorLogger;
-  protected Logger finalizerLogger;
-
-  protected ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  protected final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(
+          DailyYieldScheduler.class,
+          DailyYieldAccountProcessor.class,
+          DailyYieldRunFinalizer.class
+      );
 
   @BeforeEach
   protected void setUpSchedulerTestSupport() {
@@ -113,32 +114,10 @@ public abstract class YieldSchedulerTestSupport {
         runFinalizer,
         CLOCK
     );
-
-    schedulerLogger =
-        (Logger) LoggerFactory.getLogger(DailyYieldScheduler.class);
-
-    accountProcessorLogger =
-        (Logger) LoggerFactory.getLogger(DailyYieldAccountProcessor.class);
-
-    finalizerLogger =
-        (Logger) LoggerFactory.getLogger(DailyYieldRunFinalizer.class);
-
-    logAppender = new ListAppender<>();
-    logAppender.start();
-
-    schedulerLogger.addAppender(logAppender);
-    accountProcessorLogger.addAppender(logAppender);
-    finalizerLogger.addAppender(logAppender);
   }
 
   @AfterEach
   protected void tearDownSchedulerTestSupport() {
-    schedulerLogger.detachAppender(logAppender);
-    accountProcessorLogger.detachAppender(logAppender);
-    finalizerLogger.detachAppender(logAppender);
-
-    logAppender.stop();
-
     meterRegistry.close();
     CorrelationIdContext.clear();
   }
@@ -160,9 +139,7 @@ public abstract class YieldSchedulerTestSupport {
    * Returns the captured log events for the specified level.
    */
   protected List<ILoggingEvent> eventsAt(Level level) {
-    return logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(level))
-        .toList();
+    return logs.events(level);
   }
 
   /**

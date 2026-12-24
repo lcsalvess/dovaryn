@@ -10,9 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.lcsalvess.dovaryn.entity.audit.AuditActorType;
 import com.lcsalvess.dovaryn.entity.audit.AuditEntityType;
@@ -21,6 +19,7 @@ import com.lcsalvess.dovaryn.entity.audit.AuditOutcome;
 import com.lcsalvess.dovaryn.service.audit.AuditService;
 import com.lcsalvess.dovaryn.service.audit.recording.event.DetachedAuditRecord;
 import com.lcsalvess.dovaryn.service.audit.recording.writing.AuditEventWriter;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.List;
@@ -30,7 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -49,9 +48,10 @@ class EventWriterTests {
   private AtomicLong tickerNanos;
   private AuditEventWriter writer;
 
-  private Logger logger;
-  private ListAppender<ILoggingEvent> logAppender;
-  private Level previousLoggerLevel;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(AuditEventWriter.class)
+          .withLevel(Level.DEBUG);
 
   @BeforeEach
   void setUp() {
@@ -66,21 +66,10 @@ class EventWriterTests {
         meterRegistry,
         ticker
     );
-
-    logger = (Logger) LoggerFactory.getLogger(AuditEventWriter.class);
-    previousLoggerLevel = logger.getLevel();
-    logger.setLevel(Level.DEBUG);
-
-    logAppender = new ListAppender<>();
-    logAppender.start();
-    logger.addAppender(logAppender);
   }
 
   @AfterEach
   void tearDown() {
-    logger.detachAppender(logAppender);
-    logger.setLevel(previousLoggerLevel);
-    logAppender.stop();
     meterRegistry.close();
   }
 
@@ -288,9 +277,7 @@ class EventWriterTests {
   }
 
   private List<ILoggingEvent> errorEvents() {
-    return logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(Level.ERROR))
-        .toList();
+    return logs.events(Level.ERROR);
   }
 
   private void advanceTime(Duration duration) {

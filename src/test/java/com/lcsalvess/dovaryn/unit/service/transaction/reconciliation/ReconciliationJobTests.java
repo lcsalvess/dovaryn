@@ -10,24 +10,23 @@ import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationJob;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationResult;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationService;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.metrics.BalanceReconciliationMetrics;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Supplier;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("Balance Reconciliation Job")
@@ -41,8 +40,9 @@ class ReconciliationJobTests {
 
   private BalanceReconciliationJob job;
 
-  private ch.qos.logback.classic.Logger jobLogger;
-  private ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(BalanceReconciliationJob.class);
 
   @BeforeEach
   void setUp() {
@@ -57,20 +57,6 @@ class ReconciliationJobTests {
           Supplier<Integer> operation = invocation.getArgument(0);
           return operation.get();
         });
-
-    // Capture the job's log output to assert on messages and levels.
-    jobLogger = (ch.qos.logback.classic.Logger)
-        LoggerFactory.getLogger(BalanceReconciliationJob.class);
-
-    logAppender = new ListAppender<>();
-    logAppender.start();
-    jobLogger.addAppender(logAppender);
-  }
-
-  @AfterEach
-  void tearDown() {
-    jobLogger.detachAppender(logAppender);
-    logAppender.stop();
   }
 
   @Nested
@@ -294,9 +280,7 @@ class ReconciliationJobTests {
       verify(balanceReconciliationMetrics, never())
           .recordSuccess(any(BalanceReconciliationResult.class));
 
-      List<ILoggingEvent> errors = logAppender.list.stream()
-          .filter(e -> e.getLevel() == Level.ERROR)
-          .toList();
+      List<ILoggingEvent> errors = logs.events(Level.ERROR);
 
       assertThat(errors).hasSize(1);
 
@@ -337,8 +321,7 @@ class ReconciliationJobTests {
   }
 
   private List<String> logMessages(Level level) {
-    return logAppender.list.stream()
-        .filter(e -> e.getLevel() == level)
+    return logs.events(level).stream()
         .map(ILoggingEvent::getFormattedMessage)
         .toList();
   }
