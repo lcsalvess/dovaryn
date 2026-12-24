@@ -13,14 +13,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.transaction.InsufficientBalanceException;
 import com.lcsalvess.dovaryn.service.audit.recording.AuditTrailRecorder;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import com.lcsalvess.dovaryn.web.audit.AuditTrailFilter;
 import com.lcsalvess.dovaryn.web.audit.request.AuditRequestAttributes;
 import com.lcsalvess.dovaryn.web.filter.CorrelationIdFilter;
@@ -28,15 +26,14 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -346,34 +343,10 @@ class TrailFilterTests {
     private static final String SENSITIVE_EXCEPTION_MESSAGE =
         "Sensitive audit storage detail";
 
-    private Logger logger;
-    private Level previousLogLevel;
-    private ListAppender<ILoggingEvent> logAppender;
-
-    @BeforeEach
-    void setUpLogCapture() {
-      logger = (Logger) LoggerFactory.getLogger(
-          AuditTrailFilter.class
-      );
-
-      previousLogLevel = logger.getLevel();
-      logger.setLevel(Level.WARN);
-
-      logAppender = new ListAppender<>();
-      logAppender.setContext(
-          (LoggerContext) LoggerFactory.getILoggerFactory()
-      );
-      logAppender.start();
-
-      logger.addAppender(logAppender);
-    }
-
-    @AfterEach
-    void tearDownLogCapture() {
-      logger.detachAppender(logAppender);
-      logAppender.stop();
-      logger.setLevel(previousLogLevel);
-    }
+    @RegisterExtension
+    private final LogCaptureExtension logs =
+        LogCaptureExtension.forClasses(AuditTrailFilter.class)
+            .withLevel(Level.WARN);
 
     @Test
     @DisplayName("Should log audit failures without sensitive details")
@@ -399,12 +372,10 @@ class TrailFilterTests {
 
       assertEquals(201, response.getStatus());
 
-      List<ILoggingEvent> warnEvents = logAppender.list.stream()
-          .filter(event -> event.getLevel().equals(Level.WARN))
-          .toList();
+      List<ILoggingEvent> warnEvents = logs.events(Level.WARN);
 
       assertEquals(1, warnEvents.size());
-      assertEquals(1, logAppender.list.size());
+      assertEquals(1, logs.events().size());
 
       ILoggingEvent warnEvent = warnEvents.getFirst();
       String message = warnEvent.getFormattedMessage();

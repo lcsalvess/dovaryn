@@ -5,21 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.exception.security.RateLimitExceededException;
 import com.lcsalvess.dovaryn.exception.security.RateLimitOperation;
 import com.lcsalvess.dovaryn.exception.security.RateLimitScope;
 import com.lcsalvess.dovaryn.properties.security.LoginRateLimitProperties;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import com.lcsalvess.dovaryn.unit.service.security.ratelimit.support.ProtectionServiceTestSupport;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 @DisplayName("Rejection logging")
 class RejectionLoggingTests extends ProtectionServiceTestSupport {
@@ -29,34 +25,10 @@ class RejectionLoggingTests extends ProtectionServiceTestSupport {
 
   private static final long SENSITIVE_USER_ID = 987654321L;
 
-  private Logger logger;
-  private Level previousLogLevel;
-  private ListAppender<ILoggingEvent> logAppender;
-
-  @BeforeEach
-  void setUpLoggingCapture() {
-    logger = (Logger) LoggerFactory.getLogger(
-        RATE_LIMIT_LOGGER_NAME
-    );
-
-    previousLogLevel = logger.getLevel();
-    logger.setLevel(Level.WARN);
-
-    logAppender = new ListAppender<>();
-    logAppender.setContext(
-        (LoggerContext) LoggerFactory.getILoggerFactory()
-    );
-    logAppender.start();
-
-    logger.addAppender(logAppender);
-  }
-
-  @AfterEach
-  void tearDownLoggingCapture() {
-    logger.detachAppender(logAppender);
-    logAppender.stop();
-    logger.setLevel(previousLogLevel);
-  }
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forNames(RATE_LIMIT_LOGGER_NAME)
+          .withLevel(Level.WARN);
 
   @Test
   @DisplayName("Should not expose client IP addresses in rejection logs")
@@ -181,9 +153,7 @@ class RejectionLoggingTests extends ProtectionServiceTestSupport {
       RateLimitScope scope,
       String... sensitiveValues
   ) {
-    List<ILoggingEvent> warningEvents = logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(Level.WARN))
-        .toList();
+    List<ILoggingEvent> warningEvents = logs.events(Level.WARN);
 
     assertEquals(
         1,

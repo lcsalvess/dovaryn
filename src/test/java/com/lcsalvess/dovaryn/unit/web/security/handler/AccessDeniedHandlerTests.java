@@ -7,12 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.dto.response.exception.ApiErrorResponse;
 import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import com.lcsalvess.dovaryn.web.security.handler.RestAccessDeniedHandler;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
@@ -25,7 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
@@ -64,9 +62,10 @@ class AccessDeniedHandlerTests {
   private MockHttpServletRequest request;
   private MockHttpServletResponse response;
 
-  private Logger logger;
-  private Level previousLogLevel;
-  private ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(RestAccessDeniedHandler.class)
+          .withLevel(Level.WARN);
 
   @BeforeEach
   void setUp() {
@@ -83,27 +82,10 @@ class AccessDeniedHandlerTests {
     request.setRequestURI(REQUEST_URI);
 
     response = new MockHttpServletResponse();
-
-    logger = (Logger) LoggerFactory.getLogger(
-        RestAccessDeniedHandler.class
-    );
-
-    previousLogLevel = logger.getLevel();
-    logger.setLevel(Level.WARN);
-
-    logAppender = new ListAppender<>();
-    logAppender.setContext((LoggerContext) LoggerFactory.getILoggerFactory());
-    logAppender.start();
-
-    logger.addAppender(logAppender);
   }
 
   @AfterEach
   void tearDown() {
-    logger.detachAppender(logAppender);
-    logAppender.stop();
-    logger.setLevel(previousLogLevel);
-
     SecurityContextHolder.clearContext();
   }
 
@@ -336,9 +318,7 @@ class AccessDeniedHandlerTests {
     }
 
     private ILoggingEvent lastWarningEvent() {
-      List<ILoggingEvent> warningEvents = logAppender.list.stream()
-          .filter(event -> event.getLevel().equals(Level.WARN))
-          .toList();
+      List<ILoggingEvent> warningEvents = logs.events(Level.WARN);
 
       assertEquals(1, warningEvents.size());
 

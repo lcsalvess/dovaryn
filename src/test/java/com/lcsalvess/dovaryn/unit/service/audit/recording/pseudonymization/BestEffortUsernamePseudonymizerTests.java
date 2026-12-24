@@ -9,12 +9,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.service.audit.recording.event.DetachedAuditRecord;
 import com.lcsalvess.dovaryn.service.audit.recording.pseudonymization.AuditUsernamePseudonymizer;
 import com.lcsalvess.dovaryn.service.audit.recording.pseudonymization.BestEffortAuditUsernamePseudonymizer;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -22,7 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 @DisplayName("Best-effort audit username pseudonymizer")
 class BestEffortUsernamePseudonymizerTests {
@@ -39,8 +38,9 @@ class BestEffortUsernamePseudonymizerTests {
   private SimpleMeterRegistry meterRegistry;
   private BestEffortAuditUsernamePseudonymizer pseudonymizer;
 
-  private Logger logger;
-  private ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(BestEffortAuditUsernamePseudonymizer.class);
 
   @BeforeEach
   void setUp() {
@@ -51,20 +51,10 @@ class BestEffortUsernamePseudonymizerTests {
         delegate,
         meterRegistry
     );
-
-    logger = (Logger) LoggerFactory.getLogger(
-        BestEffortAuditUsernamePseudonymizer.class
-    );
-
-    logAppender = new ListAppender<>();
-    logAppender.start();
-    logger.addAppender(logAppender);
   }
 
   @AfterEach
   void tearDown() {
-    logger.detachAppender(logAppender);
-    logAppender.stop();
     meterRegistry.close();
   }
 
@@ -124,9 +114,7 @@ class BestEffortUsernamePseudonymizerTests {
 
       pseudonymizer.pseudonymize(ATTEMPTED_USERNAME);
 
-      List<ILoggingEvent> errorEvents = logAppender.list.stream()
-          .filter(event -> event.getLevel().equals(Level.ERROR))
-          .toList();
+      List<ILoggingEvent> errorEvents = logs.events(Level.ERROR);
 
       assertEquals(1, errorEvents.size());
 
@@ -156,9 +144,7 @@ class BestEffortUsernamePseudonymizerTests {
   }
 
   private void assertTrueNoErrorLogs() {
-    List<ILoggingEvent> errorEvents = logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(Level.ERROR))
-        .toList();
+    List<ILoggingEvent> errorEvents = logs.events(Level.ERROR);
 
     assertEquals(0, errorEvents.size());
   }

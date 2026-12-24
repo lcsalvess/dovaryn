@@ -6,51 +6,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.service.audit.recording.ClientIpParser;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import java.net.InetAddress;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.slf4j.LoggerFactory;
 
 @DisplayName("Client IP parser")
 class ClientIpParserTests {
 
-  private Logger logger;
-  private Level previousLogLevel;
-  private ListAppender<ILoggingEvent> logAppender;
-
-  @BeforeEach
-  void setUp() {
-    logger = (Logger) LoggerFactory.getLogger(ClientIpParser.class);
-
-    previousLogLevel = logger.getLevel();
-    logger.setLevel(Level.DEBUG);
-
-    logAppender = new ListAppender<>();
-    logAppender.setContext(
-        (LoggerContext) LoggerFactory.getILoggerFactory()
-    );
-    logAppender.start();
-
-    logger.addAppender(logAppender);
-  }
-
-  @AfterEach
-  void tearDown() {
-    logger.detachAppender(logAppender);
-    logAppender.stop();
-    logger.setLevel(previousLogLevel);
-  }
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(ClientIpParser.class)
+          .withLevel(Level.DEBUG);
 
   @Nested
   @DisplayName("IPv4 parsing")
@@ -181,8 +155,6 @@ class ClientIpParserTests {
   }
 
   private List<ILoggingEvent> debugEvents() {
-    return logAppender.list.stream()
-        .filter(event -> event.getLevel().equals(Level.DEBUG))
-        .toList();
+    return logs.events(Level.DEBUG);
   }
 }

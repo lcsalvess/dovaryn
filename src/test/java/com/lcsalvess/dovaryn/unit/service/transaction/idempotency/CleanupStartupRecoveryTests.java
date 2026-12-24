@@ -11,24 +11,22 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.IdempotencyCleanupJob;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.IdempotencyCleanupStartupRecovery;
 import com.lcsalvess.dovaryn.service.transaction.idempotency.metrics.IdempotencyCleanupMetrics.Trigger;
+import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,8 +47,9 @@ class CleanupStartupRecoveryTests {
 
   private IdempotencyCleanupStartupRecovery startupRecovery;
 
-  private ch.qos.logback.classic.Logger logger;
-  private ListAppender<ILoggingEvent> logAppender;
+  @RegisterExtension
+  private final LogCaptureExtension logs =
+      LogCaptureExtension.forClasses(IdempotencyCleanupStartupRecovery.class);
 
   @BeforeEach
   void setUp() {
@@ -58,22 +57,6 @@ class CleanupStartupRecoveryTests {
         cleanupJob,
         taskExecutor
     );
-
-    logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(
-        IdempotencyCleanupStartupRecovery.class
-    );
-
-    logAppender = new ListAppender<>();
-    logAppender.setContext((LoggerContext) LoggerFactory.getILoggerFactory());
-    logAppender.start();
-
-    logger.addAppender(logAppender);
-  }
-
-  @AfterEach
-  void tearDown() {
-    logger.detachAppender(logAppender);
-    logAppender.stop();
   }
 
   @Nested
@@ -132,9 +115,7 @@ class CleanupStartupRecoveryTests {
       verify(cleanupJob).cleanUp(Trigger.STARTUP);
       verifyNoMoreInteractions(cleanupJob);
 
-      List<ILoggingEvent> errorEvents = logAppender.list.stream()
-          .filter(event -> event.getLevel().equals(Level.ERROR))
-          .toList();
+      List<ILoggingEvent> errorEvents = logs.events(Level.ERROR);
 
       assertEquals(1, errorEvents.size());
 
