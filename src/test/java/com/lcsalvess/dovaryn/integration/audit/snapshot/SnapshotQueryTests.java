@@ -5,45 +5,25 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lcsalvess.dovaryn.dto.response.audit.AuditEventResponseDto;
-import com.lcsalvess.dovaryn.entity.audit.AuditActorType;
-import com.lcsalvess.dovaryn.entity.audit.AuditEntityType;
-import com.lcsalvess.dovaryn.entity.audit.AuditEvent;
-import com.lcsalvess.dovaryn.entity.audit.AuditEventType;
-import com.lcsalvess.dovaryn.entity.audit.AuditOutcome;
-import com.lcsalvess.dovaryn.entity.user.Role;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.audit.InvalidAuditEventQuerySnapshotException;
-import com.lcsalvess.dovaryn.repository.UserRepository;
-import com.lcsalvess.dovaryn.repository.audit.AuditEventRepository;
+import com.lcsalvess.dovaryn.integration.audit.snapshot.support.SnapshotTestSupport;
 import com.lcsalvess.dovaryn.service.audit.contract.AuditEventPageResult;
-import com.lcsalvess.dovaryn.service.audit.contract.AuditEventQueryFilter;
 import com.lcsalvess.dovaryn.service.audit.policy.AuditEventQueryPolicy;
 import com.lcsalvess.dovaryn.service.audit.query.snapshot.AuditEventQuerySnapshotService;
-import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
-@ActiveProfiles("test")
-@SpringBootTest
 @DisplayName("Audit event query snapshot integration")
-class SnapshotQueryTests {
+class SnapshotQueryTests extends SnapshotTestSupport {
 
   private static final int PAGE_SIZE = 2;
 
@@ -51,48 +31,8 @@ class SnapshotQueryTests {
       Sort.Order.asc("createdAt")
   );
 
-  private final List<UUID> createdSnapshotIds = new ArrayList<>();
-
   @Autowired
   private AuditEventQuerySnapshotService snapshotService;
-
-  @Autowired
-  private AuditEventRepository auditEventRepository;
-
-  @Autowired
-  private UserRepository userRepository;
-
-  @Autowired
-  private JdbcTemplate jdbcTemplate;
-
-  @Autowired
-  private PlatformTransactionManager transactionManager;
-
-  private TransactionTemplate transactionTemplate;
-
-  @BeforeEach
-  void setUp() {
-    transactionTemplate = new TransactionTemplate(transactionManager);
-    createdSnapshotIds.clear();
-    SecurityContextHolder.clearContext();
-  }
-
-  @AfterEach
-  void tearDown() {
-    try {
-      for (UUID snapshotId : createdSnapshotIds) {
-        jdbcTemplate.update(
-                """
-                DELETE FROM audit_event_query_snapshots
-                WHERE snapshot_id = ?
-                """,
-            snapshotId
-        );
-      }
-    } finally {
-      SecurityContextHolder.clearContext();
-    }
-  }
 
   @Test
   @DisplayName("Should preserve snapshot membership after new audit events are inserted")
@@ -104,6 +44,7 @@ class SnapshotQueryTests {
 
     List<Long> originalEventIds = persistEvents(
         auditor,
+        "snapshot-test-" + UUID.randomUUID(),
         baseTime,
         3
     );
@@ -119,7 +60,7 @@ class SnapshotQueryTests {
         firstPageRequest
     );
 
-    final UUID snapshotId = trackSnapshot(firstPage.snapshotToken());
+    final UUID snapshotId = UUID.fromString(firstPage.snapshotToken());
 
     assertEquals(
         originalEventIds.subList(0, 2),
@@ -135,6 +76,7 @@ class SnapshotQueryTests {
      */
     List<Long> newEventIds = persistEvents(
         auditor,
+        "snapshot-test-" + UUID.randomUUID(),
         baseTime.plusSeconds(10),
         1
     );
@@ -161,25 +103,15 @@ class SnapshotQueryTests {
     assertEquals(3, secondPage.page().getTotalElements());
     assertEquals(firstPage.snapshotToken(), secondPage.snapshotToken());
 
-    Integer persistedItemCount = jdbcTemplate.queryForObject(
-            """
-            SELECT COUNT(*)
-            FROM audit_event_query_snapshot_items
-            WHERE snapshot_id = ?
-            """,
-        Integer.class,
-        snapshotId
-    );
-
-    assertEquals(3, persistedItemCount);
+    assertEquals(3, countSnapshotItems(snapshotId));
 
     List<Integer> positions = jdbcTemplate.queryForList(
-            """
-            SELECT position
-            FROM audit_event_query_snapshot_items
-            WHERE snapshot_id = ?
-            ORDER BY position
-            """,
+        """
+        SELECT position
+        FROM audit_event_query_snapshot_items
+        WHERE snapshot_id = ?
+        ORDER BY position
+        """,
         Integer.class,
         snapshotId
     );
@@ -195,6 +127,7 @@ class SnapshotQueryTests {
 
     persistEvents(
         snapshotOwner,
+        "snapshot-test-" + UUID.randomUUID(),
         Instant.now().minusSeconds(30),
         1
     );
@@ -209,8 +142,6 @@ class SnapshotQueryTests {
         filterFor(snapshotOwner),
         pageable
     );
-
-    trackSnapshot(result.snapshotToken());
 
     User anotherAuditor = createAuditor();
     authenticateAs(anotherAuditor);
@@ -239,6 +170,7 @@ class SnapshotQueryTests {
 
     persistEvents(
         auditor,
+        "snapshot-test-" + UUID.randomUUID(),
         Instant.now().minusSeconds(30),
         1
     );
@@ -254,23 +186,9 @@ class SnapshotQueryTests {
         pageable
     );
 
-    UUID snapshotId = trackSnapshot(result.snapshotToken());
+    UUID snapshotId = UUID.fromString(result.snapshotToken());
 
-    /*
-     * Move both timestamps into the past while preserving
-     * the database constraint expires_at > created_at.
-     */
-    int updatedRows = jdbcTemplate.update(
-            """
-            UPDATE audit_event_query_snapshots
-            SET created_at = CURRENT_TIMESTAMP - INTERVAL '2 hours',
-                expires_at = CURRENT_TIMESTAMP - INTERVAL '1 hour'
-            WHERE snapshot_id = ?
-            """,
-        snapshotId
-    );
-
-    assertEquals(1, updatedRows);
+    expireSnapshot(snapshotId);
 
     InvalidAuditEventQuerySnapshotException exception =
         assertThrows(
@@ -296,6 +214,7 @@ class SnapshotQueryTests {
 
     List<Long> eventIds = persistEvents(
         auditor,
+        "snapshot-test-" + UUID.randomUUID(),
         Instant.now().minusSeconds(60),
         5
     );
@@ -304,8 +223,6 @@ class SnapshotQueryTests {
         filterFor(auditor),
         PageRequest.of(0, PAGE_SIZE, SNAPSHOT_SORT)
     );
-
-    trackSnapshot(firstPage.snapshotToken());
 
     AuditEventPageResult otherPage = snapshotService.findPage(
         filterFor(auditor),
@@ -324,7 +241,12 @@ class SnapshotQueryTests {
     User auditor = createAuditor();
     authenticateAs(auditor);
 
-    persistEvents(auditor, Instant.now().minusSeconds(60), 1);
+    persistEvents(
+        auditor,
+        "snapshot-test-" + UUID.randomUUID(),
+        Instant.now().minusSeconds(60),
+        1
+    );
 
     Pageable pageable = PageRequest.of(0, PAGE_SIZE, SNAPSHOT_SORT);
 
@@ -338,18 +260,10 @@ class SnapshotQueryTests {
           pageable
       );
 
-      trackSnapshot(result.snapshotToken());
       created.add(result);
     }
 
-    assertEquals(
-        limit,
-        count(
-            "SELECT COUNT(*) FROM audit_event_query_snapshots "
-                + "WHERE actor_user_id = ?",
-            auditor.getId()
-        )
-    );
+    assertEquals(limit, countSnapshotsByActor(auditor.getId()));
 
     // The two oldest snapshots were discarded together with their items.
     for (int i = 0; i < 2; i++) {
@@ -364,15 +278,7 @@ class SnapshotQueryTests {
           )
       );
 
-      assertEquals(
-          0,
-          count(
-              "SELECT COUNT(*) "
-                  + "FROM audit_event_query_snapshot_items "
-                  + "WHERE snapshot_id = ?",
-              UUID.fromString(discarded)
-          )
-      );
+      assertEquals(0, countSnapshotItems(UUID.fromString(discarded)));
     }
 
     // The most recent ones remain usable.
@@ -393,14 +299,17 @@ class SnapshotQueryTests {
     User other = createAuditor();
     authenticateAs(other);
 
-    persistEvents(other, Instant.now().minusSeconds(60), 1);
+    persistEvents(
+        other,
+        "snapshot-test-" + UUID.randomUUID(),
+        Instant.now().minusSeconds(60),
+        1
+    );
 
     AuditEventPageResult otherSnapshot = snapshotService.createSnapshot(
         filterFor(other),
         PageRequest.of(0, PAGE_SIZE, SNAPSHOT_SORT)
     );
-
-    trackSnapshot(otherSnapshot.snapshotToken());
 
     User auditor = createAuditor();
     authenticateAs(auditor);
@@ -408,105 +317,13 @@ class SnapshotQueryTests {
     for (int i = 0;
          i < AuditEventQueryPolicy.MAX_ACTIVE_SNAPSHOTS_PER_ACTOR + 1;
          i++) {
-      trackSnapshot(
-          snapshotService.createSnapshot(
-              filterFor(auditor),
-              PageRequest.of(0, PAGE_SIZE, SNAPSHOT_SORT)
-          ).snapshotToken()
+      snapshotService.createSnapshot(
+          filterFor(auditor),
+          PageRequest.of(0, PAGE_SIZE, SNAPSHOT_SORT)
       );
     }
 
-    assertEquals(
-        1,
-        count(
-            "SELECT COUNT(*) FROM audit_event_query_snapshots "
-                + "WHERE snapshot_id = ?",
-            UUID.fromString(otherSnapshot.snapshotToken())
-        )
-    );
-  }
-
-  private int count(String sql, Object argument) {
-    Integer count = jdbcTemplate.queryForObject(
-        sql,
-        Integer.class,
-        argument
-    );
-
-    return count == null ? 0 : count;
-  }
-
-  private User createAuditor() {
-    return transactionTemplate.execute(status ->
-        userRepository.save(
-            UserTestFactory.userBuilder("aud")
-                .withFullName("Snapshot Integration Auditor")
-                .withRole(Role.AUDITOR)
-                .build()
-        )
-    );
-  }
-
-  private void authenticateAs(User user) {
-    UsernamePasswordAuthenticationToken authentication =
-        new UsernamePasswordAuthenticationToken(
-            user,
-            null,
-            user.getAuthorities()
-        );
-
-    SecurityContextHolder.getContext()
-        .setAuthentication(authentication);
-  }
-
-  private List<Long> persistEvents(
-      User actor,
-      Instant baseTime,
-      int quantity
-  ) {
-    return transactionTemplate.execute(status -> {
-      List<Long> ids = new ArrayList<>();
-
-      for (int index = 0; index < quantity; index++) {
-        AuditEvent event = AuditEvent.create(
-            AuditEventType.USER_CREATED,
-            AuditOutcome.SUCCESS,
-            AuditActorType.USER,
-            actor.getId(),
-            actor.getUsername(),
-            AuditEntityType.USER,
-            "snapshot-test-" + UUID.randomUUID(),
-            UUID.randomUUID(),
-            baseTime.plusSeconds(index)
-        );
-
-        AuditEvent savedEvent =
-            auditEventRepository.save(event);
-
-        ids.add(savedEvent.getId());
-      }
-
-      return List.copyOf(ids);
-    });
-  }
-
-  private UUID trackSnapshot(String snapshotToken) {
-    UUID snapshotId = UUID.fromString(snapshotToken);
-    createdSnapshotIds.add(snapshotId);
-    return snapshotId;
-  }
-
-  private static AuditEventQueryFilter filterFor(User actor) {
-    return new AuditEventQueryFilter(
-        null,
-        null,
-        null,
-        null,
-        null,
-        actor.getUsername(),
-        null,
-        null
-    );
+    assertEquals(1, countSnapshot(UUID.fromString(otherSnapshot.snapshotToken())));
   }
 
   private static List<Long> extractEventIds(
