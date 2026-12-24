@@ -57,7 +57,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          check-latest: true
           problem-matcher: true
           cache: maven
 
