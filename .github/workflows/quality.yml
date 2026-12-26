@@ -205,3 +205,28 @@ jobs:
           path: target/site/jacoco/
           if-no-files-found: error
           retention-days: 14
+
+  quality-gate:
+    name: Quality Gate
+    needs: [ build, unit, integration, static-analysis, coverage ]
+    # Run even when a needed job fails; a skipped gate would count as passing.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { }
+    steps:
+      - name: Require Every Job To Succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Job results: $RESULTS"
+
+          for result in $RESULTS; do
+            if [[ "$result" != "success" ]]; then
+              echo "::error::A required Quality job did not succeed."
+              exit 1
+            fi
+          done
