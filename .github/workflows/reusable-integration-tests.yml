@@ -17,18 +17,19 @@ permissions:
   contents: read
 
 jobs:
-  select-postgres-image:
-    name: Select PostgreSQL Image
+  integration-tests:
+    name: PostgreSQL ${{ inputs.postgres_version }}
     runs-on: ubuntu-latest
-    outputs:
-      image_base64: ${{ steps.select.outputs.image_base64 }}
+    timeout-minutes: 45
     env:
+      SPRING_PROFILES_ACTIVE: test
+      DB_TEST_USERNAME: dovaryn_tester
       POSTGRES_VERSION: ${{ inputs.postgres_version }}
       POSTGRES_IMAGE_18: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
       POSTGRES_IMAGE_19: postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+
     steps:
-      - name: Select and Encode PostgreSQL Image
-        id: select
+      - name: Select PostgreSQL Image
         shell: bash
         run: |
           set -euo pipefail
@@ -42,31 +43,7 @@ jobs:
               ;;
           esac
 
-          # Transfer only the selected image without exposing the plain reference in the job output.
-          image_base64="$(printf '%s' "$image" | base64 --wrap=0)"
-          echo "image_base64=$image_base64" >> "$GITHUB_OUTPUT"
-
-  integration-tests:
-    name: PostgreSQL ${{ inputs.postgres_version }}
-    needs: select-postgres-image
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      SPRING_PROFILES_ACTIVE: test
-      DB_TEST_USERNAME: dovaryn_tester
-      POSTGRES_VERSION: ${{ inputs.postgres_version }}
-
-    steps:
-      - name: Configure Selected PostgreSQL Image
-        env:
-          IMAGE_BASE64: ${{ needs.select-postgres-image.outputs.image_base64 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          postgres_image="$(printf '%s' "$IMAGE_BASE64" | base64 --decode)"
-          echo "::add-mask::$postgres_image"
-          printf 'POSTGRES_IMAGE=%s\n' "$postgres_image" >> "$GITHUB_ENV"
+          printf 'POSTGRES_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
 
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -360,4 +337,3 @@ jobs:
             dovaryn-postgres \
             dovaryn-legacy-postgres \
             >/dev/null 2>&1 || true
-
