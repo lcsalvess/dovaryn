@@ -1,0 +1,93 @@
+name: Sonatype Guide (Dependabot)
+
+on:
+  workflow_run:
+    workflows: [OWASP]
+    types: [completed]
+
+permissions:
+  actions: read
+  checks: write
+  contents: read
+
+jobs:
+  sonatype-dependabot:
+    name: Sonatype Guide (Dependabot)
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    environment:
+      name: dependency-check
+
+    steps:
+      # workflow_run executes this trusted workflow from the default branch.
+      # Never check out the triggering PR or execute files from its artifact.
+      - name: Checkout Trusted Scanner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Dependabot SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependabot-sbom
+          path: ${{ runner.temp }}/dependabot-sbom
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan SBOM with Sonatype Guide
+        id: sonatype-scan
+        env:
+          SBOM_PATH: ${{ runner.temp }}/dependabot-sbom/bom.json
+          REPORT_PATH: target/sonatype-guide-report.json
+          SONATYPE_GUIDE_USERNAME: ${{ github.event.workflow_run.actor.login }}
+          SONATYPE_GUIDE_PAT: ${{ secrets.SONATYPE_GUIDE_PAT }}
+          CVSS_THRESHOLD: '7.0'
+        run: python3 scripts/ci/sonatype_guide_scan.py
+
+      - name: Upload Sonatype Guide Report
+        if: always() && hashFiles('target/sonatype-guide-report.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonatype-guide-report
+          path: target/sonatype-guide-report.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish Sonatype PR Check
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          DETAILS_URL: ${{ github.event.workflow_run.html_url }}
+          SCAN_OUTCOME: ${{ steps.sonatype-scan.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The triggering workflow did not provide a valid head SHA."
+            exit 1
+          fi
+
+          if [[ "$SCAN_OUTCOME" == "success" ]]; then
+            conclusion="success"
+          else
+            conclusion="failure"
+          fi
+
+          summary="Sonatype Guide scan outcome: ${SCAN_OUTCOME}. See the workflow run for the report and diagnostics."
+          payload="$(jq -n \
+            --arg name "Sonatype Guide / Dependabot" \
+            --arg head_sha "$HEAD_SHA" \
+            --arg conclusion "$conclusion" \
+            --arg details_url "$DETAILS_URL" \
+            --arg summary "$summary" \
+            '{name:$name,head_sha:$head_sha,status:"completed",conclusion:$conclusion,details_url:$details_url,output:{title:"Sonatype Guide scan",summary:$summary}}')"
+
+          printf '%s' "$payload" | gh api --method POST "repos/${GITHUB_REPOSITORY}/check-runs" --input -

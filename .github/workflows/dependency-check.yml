@@ -10,6 +10,8 @@ on:
       - mvnw.cmd
       - dependency-check-suppressions.xml
       - .github/workflows/dependency-check.yml
+      - .github/workflows/sonatype-dependabot.yml
+      - scripts/ci/sonatype_guide_scan.py
 
   pull_request:
     branches: [ master ]
@@ -20,6 +22,8 @@ on:
       - mvnw.cmd
       - dependency-check-suppressions.xml
       - .github/workflows/dependency-check.yml
+      - .github/workflows/sonatype-dependabot.yml
+      - scripts/ci/sonatype_guide_scan.py
 
   schedule:
     - cron: '17 6 */3 * *'
@@ -137,6 +141,26 @@ jobs:
           -DautoUpdate=false
           -DossIndexAnalyzerEnabled=false
           org.owasp:dependency-check-maven:13.1.0:check
+
+      # This job has no secrets. The SBOM is untrusted input to the separate,
+      # privileged workflow and is parsed only as bounded JSON/PURLs there.
+      - name: Generate Dependabot SBOM
+        id: generate-dependabot-sbom
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress
+          -DincludeTestScope=true
+          -DoutputFormat=json
+          org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom
+
+      - name: Upload Dependabot SBOM
+        if: always() && steps.generate-dependabot-sbom.outcome == 'success' && hashFiles('target/bom.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependabot-sbom
+          path: target/bom.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload Reports
         if: always() && hashFiles('target/dependency-check-report.html', 'target/dependency-check-report.json') != ''
