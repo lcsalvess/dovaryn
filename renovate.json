@@ -15,9 +15,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Detect PostgreSQL Docker images in the tests workflow",
+      "description": "Detect PostgreSQL Docker images in the quality workflow",
       "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/tests\\.yml$/"
+        "/^\\.github\\/workflows\\/quality\\.yml$/"
       ],
       "matchStrings": [
         "postgres_image:\\s*(?<depName>postgres):(?<currentValue>\\d+)@(?<currentDigest>sha256:[a-f0-9]+)"
@@ -49,7 +49,7 @@
         "service"
       ],
       "matchFileNames": [
-        ".github/workflows/tests.yml"
+        ".github/workflows/quality.yml"
       ],
       "allowedVersions": "/^{{{currentVersion}}}$/"
     }
