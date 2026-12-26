@@ -1,6 +1,6 @@
 # Dovaryn Banking Platform
 
-[![Tests](https://github.com/lcsalvess/dovaryn/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/lcsalvess/dovaryn/actions/workflows/tests.yml)
+[![Quality](https://github.com/lcsalvess/dovaryn/actions/workflows/quality.yml/badge.svg?branch=master)](https://github.com/lcsalvess/dovaryn/actions/workflows/quality.yml)
 [![Security](https://github.com/lcsalvess/dovaryn/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/lcsalvess/dovaryn/actions/workflows/security.yml)
 [![OWASP Dependency-Check](https://github.com/lcsalvess/dovaryn/actions/workflows/dependency-check.yml/badge.svg?branch=master)](https://github.com/lcsalvess/dovaryn/actions/workflows/dependency-check.yml)
 [![CodeQL](https://github.com/lcsalvess/dovaryn/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/lcsalvess/dovaryn/actions/workflows/codeql.yml)
