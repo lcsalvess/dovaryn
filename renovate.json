@@ -15,17 +15,17 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Detect PostgreSQL Docker images in the quality workflow",
+      "description": "Detect pinned PostgreSQL Docker images in the reusable integration workflow",
       "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/quality\\.yml$/"
+        "/^\\.github\\/workflows\\/reusable-integration-tests\\.yml$/"
       ],
       "matchStrings": [
-        "postgres_image:\\s*(?<depName>postgres):(?<currentValue>\\d+)@(?<currentDigest>sha256:[a-f0-9]+)"
+        "POSTGRES_IMAGE_(?<imageVersion>\\d+):\\s*(?<depName>postgres):(?<currentValue>\\d+)@(?<currentDigest>sha256:[a-f0-9]+)"
       ],
       "depTypeTemplate": "service",
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker",
-      "autoReplaceStringTemplate": "postgres_image: {{{depName}}}:{{{currentValue}}}@{{{newDigest}}}"
+      "autoReplaceStringTemplate": "POSTGRES_IMAGE_{{{imageVersion}}}: {{{depName}}}:{{{currentValue}}}@{{{newDigest}}}"
     }
   ],
   "packageRules": [
@@ -49,7 +49,7 @@
         "service"
       ],
       "matchFileNames": [
-        ".github/workflows/quality.yml"
+        ".github/workflows/reusable-integration-tests.yml"
       ],
       "allowedVersions": "/^{{{currentVersion}}}$/"
     }

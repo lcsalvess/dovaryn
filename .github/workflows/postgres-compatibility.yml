@@ -1,0 +1,21 @@
+name: PostgreSQL Compatibility
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-compatibility
+  cancel-in-progress: false
+
+jobs:
+  postgres-19:
+    name: PostgreSQL 19 Compatibility
+    uses: $/.github/workflows/reusable-integration-tests.yml
+    with:
+      postgres_version: '19'
+      upload_coverage: false

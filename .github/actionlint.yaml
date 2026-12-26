@@ -2,3 +2,6 @@ paths:
   .github/workflows/*.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+      # actionlint 1.7.12 does not recognize GitHub's same-repository "$/" reusable-workflow syntax yet.
+      # Ignore only that resulting workflow-call diagnostic; keep "$/" in the workflows for Zizmor's security audit.
+      - '^reusable workflow call "\$/'

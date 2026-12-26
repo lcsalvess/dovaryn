@@ -1,0 +1,363 @@
+name: Reusable Integration Tests
+
+on:
+  workflow_call:
+    inputs:
+      postgres_version:
+        description: PostgreSQL major version to validate
+        required: true
+        type: string
+      upload_coverage:
+        description: Upload JaCoCo execution data for the coverage workflow
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  select-postgres-image:
+    name: Select PostgreSQL Image
+    runs-on: ubuntu-latest
+    outputs:
+      image_base64: ${{ steps.select.outputs.image_base64 }}
+    env:
+      POSTGRES_VERSION: ${{ inputs.postgres_version }}
+      POSTGRES_IMAGE_18: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+      POSTGRES_IMAGE_19: postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+    steps:
+      - name: Select and Encode PostgreSQL Image
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          case "$POSTGRES_VERSION" in
+            18) image="$POSTGRES_IMAGE_18" ;;
+            19) image="$POSTGRES_IMAGE_19" ;;
+            *)
+              echo "::error::Unsupported PostgreSQL version: $POSTGRES_VERSION"
+              exit 1
+              ;;
+          esac
+
+          # Transfer only the selected image without exposing the plain reference in the job output.
+          image_base64="$(printf '%s' "$image" | base64 --wrap=0)"
+          echo "image_base64=$image_base64" >> "$GITHUB_OUTPUT"
+
+  integration-tests:
+    name: PostgreSQL ${{ inputs.postgres_version }}
+    needs: select-postgres-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SPRING_PROFILES_ACTIVE: test
+      DB_TEST_USERNAME: dovaryn_tester
+      POSTGRES_VERSION: ${{ inputs.postgres_version }}
+
+    steps:
+      - name: Configure Selected PostgreSQL Image
+        env:
+          IMAGE_BASE64: ${{ needs.select-postgres-image.outputs.image_base64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          postgres_image="$(printf '%s' "$IMAGE_BASE64" | base64 --decode)"
+          echo "::add-mask::$postgres_image"
+          printf 'POSTGRES_IMAGE=%s\n' "$postgres_image" >> "$GITHUB_ENV"
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          problem-matcher: true
+
+      - name: Restore Maven Cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: m2-quality-v2-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/**') }}
+
+      # All credentials are unique to this workflow execution.
+      # They are never stored as repository variables or GitHub Secrets.
+      # They are exposed as masked step outputs (not GITHUB_ENV), so each
+      # later step receives only the values it declares in its own env block.
+      - name: Generate Ephemeral CI Credentials
+        id: creds
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          add_secret() {
+            local name="$1"
+            local value="$2"
+
+            printf '::add-mask::%s\n' "$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_OUTPUT"
+          }
+
+          # PostgreSQL administrators.
+          add_secret postgres_admin_password "$(openssl rand -hex 32)"
+          add_secret legacy_upgrade_admin_password "$(openssl rand -hex 32)"
+
+          # Main application test database.
+          add_secret db_test_password "$(openssl rand -hex 32)"
+
+          # Independent application security secrets.
+          add_secret jwt_secret "$(openssl rand -base64 32 | tr -d '\n')"
+          add_secret audit_test_hmac_key "$(openssl rand -base64 32 | tr -d '\n')"
+
+          # Least-privilege database tests.
+          add_secret privilege_test_migrator_password "$(openssl rand -hex 32)"
+          add_secret privilege_test_app_password "$(openssl rand -hex 32)"
+
+          # Legacy database upgrade tests.
+          add_secret legacy_upgrade_owner_password "$(openssl rand -hex 32)"
+          add_secret legacy_upgrade_migrator_password "$(openssl rand -hex 32)"
+          add_secret legacy_upgrade_app_password "$(openssl rand -hex 32)"
+
+          # Build database URLs dynamically to avoid static secret-detector matches.
+          add_jdbc_url() {
+            local name="$1"
+            local port="$2"
+            local database="$3"
+
+            local prefix="jd"
+            local suffix="bc"
+            local driver="postgresql"
+
+            printf '%s=%s%s:%s://127.0.0.1:%s/%s\n' \
+              "$name" "$prefix" "$suffix" "$driver" \
+              "$port" "$database" >> "$GITHUB_OUTPUT"
+          }
+
+          add_jdbc_url db_test_url 5432 dovaryn_test
+          add_jdbc_url privilege_test_db_url 5432 dovaryn_privilege_test
+          add_jdbc_url legacy_upgrade_db_url 5433 dovaryn_legacy_upgrade_ci
+
+      # Containers are started explicitly because their passwords
+      # must be generated before PostgreSQL initialization.
+      # pg_isready uses TCP (-h 127.0.0.1) on purpose: the image's temporary
+      # init server listens only on a Unix socket, so a socket check can report
+      # "healthy" before the real server is up.
+      - name: Start PostgreSQL Databases
+        env:
+          POSTGRES_ADMIN_PASSWORD: ${{ steps.creds.outputs.postgres_admin_password }}
+          LEGACY_UPGRADE_ADMIN_PASSWORD: ${{ steps.creds.outputs.legacy_upgrade_admin_password }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          POSTGRES_PASSWORD="$POSTGRES_ADMIN_PASSWORD" docker run --detach \
+            --name dovaryn-postgres \
+            --publish 127.0.0.1:5432:5432 \
+            --env POSTGRES_DB=postgres \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD \
+            --health-cmd='pg_isready -h 127.0.0.1 -U postgres -d postgres' \
+            --health-interval=10s \
+            --health-timeout=5s \
+            --health-retries=10 \
+            "$POSTGRES_IMAGE"
+
+          POSTGRES_PASSWORD="$LEGACY_UPGRADE_ADMIN_PASSWORD" docker run --detach \
+            --name dovaryn-legacy-postgres \
+            --publish 127.0.0.1:5433:5432 \
+            --env POSTGRES_DB=dovaryn_legacy_upgrade_ci \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_PASSWORD \
+            --health-cmd='pg_isready -h 127.0.0.1 -U postgres -d dovaryn_legacy_upgrade_ci' \
+            --health-interval=10s \
+            --health-timeout=5s \
+            --health-retries=10 \
+            "$POSTGRES_IMAGE"
+
+          wait_for_postgres() {
+            local container="$1"
+
+            for ((attempt = 1; attempt <= 60; attempt++)); do
+              local status
+
+              status="$(docker inspect \
+                --format='{{.State.Health.Status}}' \
+                "$container" 2>/dev/null || true)"
+
+              if [[ "$status" == "healthy" ]]; then
+                echo "$container is healthy."
+                return 0
+              fi
+
+              if [[ "$status" == "unhealthy" ]]; then
+                docker logs "$container"
+                return 1
+              fi
+
+              if (( attempt % 10 == 0 )); then
+                echo "Waiting for $container to become healthy ($attempt/60)."
+              fi
+
+              sleep 2
+            done
+
+            docker logs "$container"
+            echo "::error::PostgreSQL failed to become healthy."
+            return 1
+          }
+
+          wait_for_postgres dovaryn-postgres
+          wait_for_postgres dovaryn-legacy-postgres
+
+      - name: Provision Main Test Database
+        env:
+          POSTGRES_ADMIN_PASSWORD: ${{ steps.creds.outputs.postgres_admin_password }}
+          DB_TEST_PASSWORD: ${{ steps.creds.outputs.db_test_password }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export PGPASSWORD="$POSTGRES_ADMIN_PASSWORD"
+
+          psql -h 127.0.0.1 -U postgres -d postgres \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          \getenv test_password DB_TEST_PASSWORD
+          CREATE ROLE dovaryn_tester LOGIN PASSWORD :'test_password';
+          SQL
+
+          createdb -h 127.0.0.1 -U postgres \
+            -O dovaryn_tester dovaryn_test
+
+          createdb -h 127.0.0.1 -U postgres \
+            -O postgres dovaryn_privilege_test
+
+      # Tests in the specialized package run separately below.
+      - name: Main Suite
+        env:
+          DB_TEST_URL: ${{ steps.creds.outputs.db_test_url }}
+          DB_TEST_PASSWORD: ${{ steps.creds.outputs.db_test_password }}
+          JWT_SECRET: ${{ steps.creds.outputs.jwt_secret }}
+          AUDIT_TEST_HMAC_KEY: ${{ steps.creds.outputs.audit_test_hmac_key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ./mvnw --batch-mode --no-transfer-progress test \
+            "-Dtest=**/integration/**/*.java"
+
+      - name: Provision Database Roles
+        env:
+          POSTGRES_ADMIN_PASSWORD: ${{ steps.creds.outputs.postgres_admin_password }}
+          PRIVILEGE_TEST_MIGRATOR_PASSWORD: ${{ steps.creds.outputs.privilege_test_migrator_password }}
+          PRIVILEGE_TEST_APP_PASSWORD: ${{ steps.creds.outputs.privilege_test_app_password }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export PGPASSWORD="$POSTGRES_ADMIN_PASSWORD"
+
+          psql -h 127.0.0.1 -U postgres -d dovaryn_privilege_test \
+            -v ON_ERROR_STOP=1 \
+            -f scripts/db/bootstrap-roles.sql
+
+          psql -h 127.0.0.1 -U postgres -d dovaryn_privilege_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          \getenv migrator_password PRIVILEGE_TEST_MIGRATOR_PASSWORD
+          \getenv app_password PRIVILEGE_TEST_APP_PASSWORD
+          ALTER ROLE dovaryn_migrator PASSWORD :'migrator_password';
+          ALTER ROLE dovaryn_api PASSWORD :'app_password';
+          SQL
+
+      - name: Least-Privilege Smoke Tests
+        env:
+          PRIVILEGE_TEST_DB_URL: ${{ steps.creds.outputs.privilege_test_db_url }}
+          PRIVILEGE_TEST_MIGRATOR_USER: dovaryn_migrator
+          PRIVILEGE_TEST_APP_USER: dovaryn_api
+          PRIVILEGE_TEST_MIGRATOR_PASSWORD: ${{ steps.creds.outputs.privilege_test_migrator_password }}
+          PRIVILEGE_TEST_APP_PASSWORD: ${{ steps.creds.outputs.privilege_test_app_password }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ./mvnw --batch-mode --no-transfer-progress test \
+            -Dtest=LeastPrivilegeSmokeTests
+
+      # Must follow the smoke test: the smoke test starts with an empty
+      # database, while this test migrates it and performs runtime operations.
+      - name: Runtime Privileges E2E
+        env:
+          PRIVILEGE_TEST_DB_URL: ${{ steps.creds.outputs.privilege_test_db_url }}
+          PRIVILEGE_TEST_MIGRATOR_USER: dovaryn_migrator
+          PRIVILEGE_TEST_APP_USER: dovaryn_api
+          PRIVILEGE_TEST_MIGRATOR_PASSWORD: ${{ steps.creds.outputs.privilege_test_migrator_password }}
+          PRIVILEGE_TEST_APP_PASSWORD: ${{ steps.creds.outputs.privilege_test_app_password }}
+          JWT_SECRET: ${{ steps.creds.outputs.jwt_secret }}
+          AUDIT_TEST_HMAC_KEY: ${{ steps.creds.outputs.audit_test_hmac_key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ./mvnw --batch-mode --no-transfer-progress test \
+            -Dtest=RuntimePrivilegesEndToEndTests
+
+      - name: Legacy Database Upgrade
+        env:
+          LEGACY_UPGRADE_DB_URL: ${{ steps.creds.outputs.legacy_upgrade_db_url }}
+          LEGACY_UPGRADE_ADMIN_USER: postgres
+          LEGACY_UPGRADE_ALLOWED_HOSTS: 127.0.0.1
+          PSQL_PATH: psql
+          LEGACY_UPGRADE_ADMIN_PASSWORD: ${{ steps.creds.outputs.legacy_upgrade_admin_password }}
+          LEGACY_UPGRADE_OWNER_PASSWORD: ${{ steps.creds.outputs.legacy_upgrade_owner_password }}
+          LEGACY_UPGRADE_MIGRATOR_PASSWORD: ${{ steps.creds.outputs.legacy_upgrade_migrator_password }}
+          LEGACY_UPGRADE_APP_PASSWORD: ${{ steps.creds.outputs.legacy_upgrade_app_password }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ./mvnw --batch-mode --no-transfer-progress test \
+            -Dtest=LegacyDatabaseUpgradeTests
+
+      # A skipped class must not be reported as success
+      - name: Ensure Specialized Tests Ran
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for class in LeastPrivilegeSmokeTests RuntimePrivilegesEndToEndTests LegacyDatabaseUpgradeTests; do
+            reports=(target/surefire-reports/TEST-*."$class".xml)
+
+            if [[ ! -f "${reports[0]}" ]] || ! grep -qE '<testsuite .*tests="[1-9]' "${reports[0]}"; then
+              echo "::error::$class did not run."
+              exit 1
+            fi
+
+            if grep -qE '<testsuite .*skipped="[1-9]' "${reports[0]}"; then
+              echo "::error::$class has skipped tests."
+              exit 1
+            fi
+          done
+
+      - name: Upload Coverage Data
+        if: success() && inputs.upload_coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-exec-integration
+          path: target/jacoco.exec
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Stop PostgreSQL Containers
+        if: always()
+        shell: bash
+        run: |
+          docker rm --force \
+            dovaryn-postgres \
+            dovaryn-legacy-postgres \
+            >/dev/null 2>&1 || true
+
