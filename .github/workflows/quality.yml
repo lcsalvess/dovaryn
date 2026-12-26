@@ -1,47 +1,130 @@
-name: Tests
+name: Quality
 
 on:
   push:
-    branches:
-      - master
-
+    branches: [ master ]
   pull_request:
-    branches:
-      - master
-
+    branches: [ master ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: quality-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  ci-tests:
-    name: PostgreSQL ${{ matrix.postgres_version }}
+  build:
+    name: Compilation & Validation
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
+    timeout-minutes: 20
     concurrency:
       group: dovaryn-maven-central
       queue: max
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          problem-matcher: true
+
+      - name: Restore Maven Cache
+        id: m2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: m2-quality-v2-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/**') }}
+
+      # Runs Maven Enforcer (validate) and Error Prone (compile)
+      - name: Validate and Compile
+        run: ./mvnw --batch-mode --no-transfer-progress test-compile
+
+      # Resolves dependencies and plugins; one cheap test also fetches
+      # the Surefire JUnit provider.
+      - name: Warm Maven Cache
+        if: steps.m2.outputs.cache-hit != 'true'
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress
+          dependency:go-offline test
+          -Dtest=ProductionCodeArchitectureTests
+          -Djacoco.skip=true
+
+      - name: Save Maven Cache
+        if: steps.m2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: ${{ steps.m2.outputs.cache-primary-key }}
+
+  unit:
+    name: Unit Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPRING_PROFILES_ACTIVE: test
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          problem-matcher: true
+
+      - name: Restore Maven Cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: m2-quality-v2-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/**') }}
+
+      - name: Unit and Architecture Tests
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress test
+          "-Dtest=**/unit/**/*.java,**/architecture/**/*.java"
+
+      - name: Upload Coverage Data
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-exec-unit
+          path: target/jacoco.exec
+          if-no-files-found: error
+          retention-days: 1
+
+  integration:
+    name: Integration Tests (PostgreSQL ${{ matrix.postgres_version }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # PostgreSQL 19 is a compatibility check and must not block the pipeline
+    continue-on-error: ${{ matrix.optional }}
 
     strategy:
-      max-parallel: 1
       fail-fast: false
       matrix:
         postgres_version: [ '18', '19' ]
         include:
           - postgres_version: '18'
+            optional: false
             postgres_image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
           - postgres_version: '19'
+            optional: true
             postgres_image: postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
 
     env:
       SPRING_PROFILES_ACTIVE: test
-      SKIP_QUALITY_CHECKS: ${{ matrix.postgres_version == '19' && 'true' || 'false' }}
 
       # Main test database (non-secret values only).
       DB_TEST_USERNAME: dovaryn_tester
@@ -58,7 +141,12 @@ jobs:
           distribution: temurin
           java-version: '21'
           problem-matcher: true
-          cache: maven
+
+      - name: Restore Maven Cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: m2-quality-v2-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/**') }}
 
       # All credentials are unique to this workflow execution.
       # They are never stored as repository variables or GitHub Secrets.
@@ -201,8 +289,9 @@ jobs:
           export PGPASSWORD="$POSTGRES_ADMIN_PASSWORD"
 
           psql -h 127.0.0.1 -U postgres -d postgres \
-            -v ON_ERROR_STOP=1 <<SQL
-          CREATE ROLE dovaryn_tester LOGIN PASSWORD '${DB_TEST_PASSWORD}';
+            -v ON_ERROR_STOP=1 <<'SQL'
+          \getenv test_password DB_TEST_PASSWORD
+          CREATE ROLE dovaryn_tester LOGIN PASSWORD :'test_password';
           SQL
 
           createdb -h 127.0.0.1 -U postgres \
@@ -211,8 +300,7 @@ jobs:
           createdb -h 127.0.0.1 -U postgres \
             -O postgres dovaryn_privilege_test
 
-      # Specialized tests are intentionally disabled during verify.
-      # They run below, with their own isolated environments and databases.
+      # Tests in the specialized package run separately below.
       - name: Main Suite
         env:
           DB_TEST_URL: ${{ steps.creds.outputs.db_test_url }}
@@ -223,21 +311,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          maven_args=(
-            --batch-mode
-            --no-transfer-progress
-            verify
-          )
-
-          if [[ "$SKIP_QUALITY_CHECKS" == "true" ]]; then
-            maven_args+=(
-              -Djacoco.skip=true
-              -Dspotbugs.skip=true
-              -Dcheckstyle.skip=true
-            )
-          fi
-
-          ./mvnw "${maven_args[@]}"
+          ./mvnw --batch-mode --no-transfer-progress test \
+            "-Dtest=**/integration/**/*.java"
 
       - name: Provision Database Roles
         env:
@@ -255,9 +330,11 @@ jobs:
             -f scripts/db/bootstrap-roles.sql
 
           psql -h 127.0.0.1 -U postgres -d dovaryn_privilege_test \
-            -v ON_ERROR_STOP=1 <<SQL
-          ALTER ROLE dovaryn_migrator PASSWORD '${PRIVILEGE_TEST_MIGRATOR_PASSWORD}';
-          ALTER ROLE dovaryn_api PASSWORD '${PRIVILEGE_TEST_APP_PASSWORD}';
+            -v ON_ERROR_STOP=1 <<'SQL'
+          \getenv migrator_password PRIVILEGE_TEST_MIGRATOR_PASSWORD
+          \getenv app_password PRIVILEGE_TEST_APP_PASSWORD
+          ALTER ROLE dovaryn_migrator PASSWORD :'migrator_password';
+          ALTER ROLE dovaryn_api PASSWORD :'app_password';
           SQL
 
       - name: Least-Privilege Smoke Tests
@@ -272,9 +349,7 @@ jobs:
           set -euo pipefail
 
           ./mvnw --batch-mode --no-transfer-progress test \
-            -Dtest=LeastPrivilegeSmokeTests \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -Djacoco.skip="$SKIP_QUALITY_CHECKS"
+            -Dtest=LeastPrivilegeSmokeTests
 
       # Must follow the smoke test: the smoke test starts with an empty
       # database, while this test migrates it and performs runtime operations.
@@ -292,9 +367,7 @@ jobs:
           set -euo pipefail
 
           ./mvnw --batch-mode --no-transfer-progress test \
-            -Dtest=RuntimePrivilegesEndToEndTests \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -Djacoco.skip="$SKIP_QUALITY_CHECKS"
+            -Dtest=RuntimePrivilegesEndToEndTests
 
       - name: Legacy Database Upgrade
         env:
@@ -311,27 +384,36 @@ jobs:
           set -euo pipefail
 
           ./mvnw --batch-mode --no-transfer-progress test \
-            -Dtest=LegacyDatabaseUpgradeTests \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -Djacoco.skip="$SKIP_QUALITY_CHECKS"
+            -Dtest=LegacyDatabaseUpgradeTests
 
-      - name: JaCoCo Report
-        if: always() && matrix.postgres_version == '18' && hashFiles('target/site/jacoco/index.html') != ''
+      # A skipped class must not be reported as success
+      - name: Ensure Specialized Tests Ran
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for class in LeastPrivilegeSmokeTests RuntimePrivilegesEndToEndTests LegacyDatabaseUpgradeTests; do
+            reports=(target/surefire-reports/TEST-*."$class".xml)
+
+            if [[ ! -f "${reports[0]}" ]] || ! grep -qE '<testsuite .*tests="[1-9]' "${reports[0]}"; then
+              echo "::error::$class did not run."
+              exit 1
+            fi
+
+            if grep -qE '<testsuite .*skipped="[1-9]' "${reports[0]}"; then
+              echo "::error::$class has skipped tests."
+              exit 1
+            fi
+          done
+
+      - name: Upload Coverage Data
+        if: success() && matrix.postgres_version == '18'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: jacoco-coverage-report-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_number) }}-attempt-${{ github.run_attempt }}
-          path: target/site/jacoco/
+          name: jacoco-exec-integration
+          path: target/jacoco.exec
           if-no-files-found: error
-          retention-days: 14
-
-      - name: SpotBugs Report
-        if: always() && matrix.postgres_version == '18' && hashFiles('target/spotbugsXml.xml') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: spotbugs-report-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_number) }}-attempt-${{ github.run_attempt }}
-          path: target/spotbugsXml.xml
-          if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
       - name: Stop PostgreSQL Containers
         if: always()
@@ -341,3 +423,98 @@ jobs:
             dovaryn-postgres \
             dovaryn-legacy-postgres \
             >/dev/null 2>&1 || true
+
+  static-analysis:
+    name: Static Analysis
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          problem-matcher: true
+
+      - name: Restore Maven Cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: m2-quality-v2-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/**') }}
+
+      # SpotBugs is report-only for now; only Checkstyle fails this job
+      - name: Checkstyle and SpotBugs
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress
+          test-compile checkstyle:check@checkstyle-validation spotbugs:spotbugs
+
+      - name: Upload SpotBugs Report
+        if: always() && hashFiles('target/spotbugsXml.xml') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spotbugs-report
+          path: target/spotbugsXml.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  coverage:
+    name: Coverage
+    needs: [ unit, integration ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          problem-matcher: true
+
+      - name: Restore Maven Cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2
+          key: m2-quality-v2-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/**') }}
+
+      - name: Download Coverage Data
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: jacoco-exec-*
+          path: ${{ runner.temp }}/coverage
+
+      - name: Merge, Report and Check Coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Ensure production classes exist for the JaCoCo report.
+          ./mvnw --batch-mode --no-transfer-progress compile
+
+          # Merge JaCoCo execution data from unit tests and PostgreSQL 18.
+          cat "$RUNNER_TEMP"/coverage/*/jacoco.exec > target/jacoco.exec
+
+          test -s target/jacoco.exec
+
+          # Generate the combined report and enforce the configured thresholds.
+          ./mvnw --batch-mode --no-transfer-progress \
+            jacoco:report@report jacoco:check@check-coverage
+
+      - name: Upload JaCoCo Report
+        if: always() && hashFiles('target/site/jacoco/index.html') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-coverage-report
+          path: target/site/jacoco/
+          if-no-files-found: error
+          retention-days: 14

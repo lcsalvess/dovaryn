@@ -1,4 +1,4 @@
-package com.lcsalvess.dovaryn.integration.infrastructure.database;
+package com.lcsalvess.dovaryn.specialized.database;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
