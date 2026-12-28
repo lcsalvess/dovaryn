@@ -64,8 +64,10 @@ Changing one's own password is available to every authenticated user. The curren
 | Environment variable         | Default      | Description                                                 |
 | ---------------------------- | ------------ | ----------------------------------------------------------- |
 | `PROMETHEUS_SCRAPE_ENABLED`  | `false`      | Enables the scraping endpoint                               |
-| `PROMETHEUS_SCRAPE_USERNAME` | `prometheus` | Technical username                                          |
 | `PROMETHEUS_SCRAPE_PASSWORD` | —            | 32 random bytes encoded as unpadded URL-safe Base64         |
+
+The technical username is fixed as `prometheus` in the application configuration.
+The scraping password is configurable through an environment variable.
 
 Generate a different password for each environment.
 
@@ -85,7 +87,6 @@ finally {
 $encodedPassword = [Convert]::ToBase64String($bytes)
 
 $env:PROMETHEUS_SCRAPE_ENABLED = "true"
-$env:PROMETHEUS_SCRAPE_USERNAME = "prometheus"
 $env:PROMETHEUS_SCRAPE_PASSWORD = $encodedPassword.TrimEnd([char]'=').Replace('+', '-').Replace('/', '_')
 
 [Array]::Clear($bytes, 0, $bytes.Length)
@@ -98,7 +99,7 @@ export PROMETHEUS_SCRAPE_ENABLED=true
 export PROMETHEUS_SCRAPE_PASSWORD="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 ```
 
-Prometheus must use the same username and password in the `basic_auth` section of its scrape configuration. To rotate the password, update both sides and restart them.
+Prometheus must use the fixed username `prometheus` and the same password in the `basic_auth` section of its scrape configuration. To rotate the password, update both sides and restart them.
 
 The application validates the format and size of the password, not how it was generated. Always use a cryptographically secure generator.
 
