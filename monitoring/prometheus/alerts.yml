@@ -1,0 +1,43 @@
+groups:
+  - name: dovaryn
+    rules:
+      - alert: BalanceDiscrepancy
+        expr: balance_reconciliation_last_successful_run_affected_accounts{application="dovaryn"} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Balance reconciliation found inconsistent accounts.
+
+      - alert: ReconciliationStale
+        # 26 hours without a recorded successful run.
+        expr: |
+          (
+            time() -
+            balance_reconciliation_last_successful_run_timestamp_seconds{
+              application="dovaryn"
+            }
+          ) > 93600
+          and
+          balance_reconciliation_last_successful_run_timestamp_seconds{
+            application="dovaryn"
+          } > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: No successful balance reconciliation in the last 26 hours.
+
+      - alert: AuditWriteFailures
+        expr: increase(audit_detached_write_failures_total{application="dovaryn"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Security audit events are failing to be written.
+
+      - alert: ApiDown
+        expr: up{job="dovaryn"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape the API.
