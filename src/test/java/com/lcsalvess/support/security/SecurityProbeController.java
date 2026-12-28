@@ -162,4 +162,9 @@ public class SecurityProbeController {
   public String metric() {
     return "metric";
   }
+
+  @GetMapping("/actuator/prometheus")
+  public String prometheus() {
+    return "prometheus";
+  }
 }
