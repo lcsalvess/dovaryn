@@ -57,7 +57,7 @@ Changing one's own password is available to every authenticated user. The curren
 | Authentication    | HTTP Basic with a single technical credential, held in memory as a BCrypt hash. It is not a database user.                           |
 | Isolation         | Application users and JWTs are not accepted, and the scraping credential does not authenticate on any API route.                     |
 | Rejected requests | `401 Unauthorized` for missing or wrong credentials.                                                                                  |
-| Startup check     | When enabled, the application does not start if the username or password is blank, or if the password does not have the format below. |
+| Startup check     | When enabled, the application does not start if the scraping password is missing or does not have the required format.                |
 
 ### Configuration
 
@@ -66,7 +66,7 @@ Changing one's own password is available to every authenticated user. The curren
 | `PROMETHEUS_SCRAPE_ENABLED`  | `false`      | Enables the scraping endpoint                               |
 | `PROMETHEUS_SCRAPE_PASSWORD` | —            | 32 random bytes encoded as unpadded URL-safe Base64         |
 
-The technical username is fixed as `prometheus` in the application configuration.
+The technical username is fixed as `prometheus` in `PrometheusSecurityConfig`.
 The scraping password is configurable through an environment variable.
 
 Generate a different password for each environment.

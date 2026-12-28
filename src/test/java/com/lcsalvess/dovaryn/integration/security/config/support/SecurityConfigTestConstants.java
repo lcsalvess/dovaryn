@@ -16,9 +16,6 @@ public final class SecurityConfigTestConstants {
 
   public static final String USERNAME = "security.user.test";
 
-  public static final String PROMETHEUS_TEST_USERNAME =
-      "prometheus-test";
-
   public static final String PROMETHEUS_TEST_PASSWORD =
       "cHJvbWV0aGV1cy10ZXN0LXNlY3JldC0zMi1ieXRlcyE";
 

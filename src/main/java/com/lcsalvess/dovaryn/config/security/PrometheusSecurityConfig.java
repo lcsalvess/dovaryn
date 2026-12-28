@@ -11,7 +11,6 @@ import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -34,6 +33,11 @@ import org.springframework.util.Assert;
     havingValue = "true"
 )
 public class PrometheusSecurityConfig {
+
+  /**
+   * Fixed technical username used exclusively for Prometheus scraping.
+   */
+  private static final String SCRAPE_USERNAME = "prometheus";
 
   /**
    * BCrypt cost for the scraping credential.
@@ -68,11 +72,6 @@ public class PrometheusSecurityConfig {
   ) throws Exception {
 
     Assert.hasText(
-        properties.username(),
-        "Prometheus scraping username is required."
-    );
-
-    Assert.hasText(
         properties.password(),
         "Prometheus scraping password is required."
     );
@@ -86,7 +85,7 @@ public class PrometheusSecurityConfig {
     PasswordEncoder passwordEncoder =
         new BCryptPasswordEncoder(SCRAPE_BCRYPT_STRENGTH);
 
-    UserDetails scrapeUser = User.withUsername(properties.username())
+    UserDetails scrapeUser = User.withUsername(SCRAPE_USERNAME)
         .password(passwordEncoder.encode(properties.password()))
         .roles("PROMETHEUS")
         .build();
@@ -104,7 +103,6 @@ public class PrometheusSecurityConfig {
             .anyRequest().hasRole("PROMETHEUS")
         )
         .httpBasic(Customizer.withDefaults())
-        .csrf(AbstractHttpConfigurer::disable)
         .sessionManagement(session ->
             session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
         )

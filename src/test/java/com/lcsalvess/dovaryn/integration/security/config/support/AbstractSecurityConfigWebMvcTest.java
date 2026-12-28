@@ -1,7 +1,6 @@
 package com.lcsalvess.dovaryn.integration.security.config.support;
 
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.PROMETHEUS_TEST_PASSWORD;
-import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.PROMETHEUS_TEST_USERNAME;
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.SECRET;
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.USERNAME;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -88,7 +87,6 @@ import org.springframework.web.context.WebApplicationContext;
     "core.security.jwt.expiration=3600",
 
     "core.security.prometheus.enabled=true",
-    "core.security.prometheus.username=" + PROMETHEUS_TEST_USERNAME,
     "core.security.prometheus.password=" + PROMETHEUS_TEST_PASSWORD
 })
 public abstract class AbstractSecurityConfigWebMvcTest {

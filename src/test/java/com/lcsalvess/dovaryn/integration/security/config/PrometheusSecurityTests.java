@@ -1,7 +1,6 @@
 package com.lcsalvess.dovaryn.integration.security.config;
 
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.PROMETHEUS_TEST_PASSWORD;
-import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.PROMETHEUS_TEST_USERNAME;
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.USERNAME;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -36,6 +35,8 @@ import org.springframework.test.context.TestPropertySource;
 @ActiveProfiles("test")
 class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
 
+  private static final String PROMETHEUS_USERNAME = "prometheus";
+
   @Nested
   @DisplayName("Dedicated credentials")
   class DedicatedCredentials {
@@ -45,9 +46,18 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
     void shouldAllowValidCredentials() throws Exception {
       mockMvc.perform(get(ApiRouteCatalog.ACTUATOR_PROMETHEUS_PATH)
               .header(HttpHeaders.AUTHORIZATION,
-                  basic(PROMETHEUS_TEST_USERNAME, PROMETHEUS_TEST_PASSWORD)))
+                  basic(PROMETHEUS_USERNAME, PROMETHEUS_TEST_PASSWORD)))
           .andExpect(status().isOk())
           .andExpect(content().string("prometheus"));
+    }
+
+    @Test
+    @DisplayName("Should reject an alternative username")
+    void shouldRejectAlternativeUsername() throws Exception {
+      mockMvc.perform(get(ApiRouteCatalog.ACTUATOR_PROMETHEUS_PATH)
+              .header(HttpHeaders.AUTHORIZATION,
+                  basic("prometheus-test", PROMETHEUS_TEST_PASSWORD)))
+          .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -62,7 +72,7 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
     void shouldRejectIncorrectPassword() throws Exception {
       mockMvc.perform(get(ApiRouteCatalog.ACTUATOR_PROMETHEUS_PATH)
               .header(HttpHeaders.AUTHORIZATION,
-                  basic(PROMETHEUS_TEST_USERNAME, "incorrect-password")))
+                  basic(PROMETHEUS_USERNAME, "incorrect-password")))
           .andExpect(status().isUnauthorized());
     }
   }
@@ -102,24 +112,13 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
         "Prometheus scraping password must be an unpadded URL-safe "
             + "Base64 encoding of exactly 32 bytes.";
 
-    @ParameterizedTest(name = "username: [{0}]")
-    @NullAndEmptySource
-    @ValueSource(strings = "   ")
-    @DisplayName("Should fail when the username is missing")
-    void shouldRequireUsername(String username) {
-      assertConfigurationFailure(
-          new PrometheusProperties(true, username, PROMETHEUS_TEST_PASSWORD),
-          "Prometheus scraping username is required."
-      );
-    }
-
     @ParameterizedTest(name = "password: [{0}]")
     @NullAndEmptySource
     @ValueSource(strings = "   ")
     @DisplayName("Should fail when the password is missing")
     void shouldRequirePassword(String password) {
       assertConfigurationFailure(
-          new PrometheusProperties(true, PROMETHEUS_TEST_USERNAME, password),
+          new PrometheusProperties(true, password),
           "Prometheus scraping password is required."
       );
     }
@@ -133,7 +132,7 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
           .encodeToString(new byte[byteCount]);
 
       assertConfigurationFailure(
-          new PrometheusProperties(true, PROMETHEUS_TEST_USERNAME, secret),
+          new PrometheusProperties(true, secret),
           INVALID_SECRET_MESSAGE
       );
     }
@@ -144,7 +143,6 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
       assertConfigurationFailure(
           new PrometheusProperties(
               true,
-              PROMETHEUS_TEST_USERNAME,
               "not-a-valid-base64-secret!"
           ),
           INVALID_SECRET_MESSAGE
@@ -157,10 +155,12 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
       byte[] bytes = new byte[32];
       Arrays.fill(bytes, (byte) 0xFF);
 
-      String secret = Base64.getEncoder().encodeToString(bytes);
+      String secret = Base64.getEncoder()
+          .withoutPadding()
+          .encodeToString(bytes);
 
       assertConfigurationFailure(
-          new PrometheusProperties(true, PROMETHEUS_TEST_USERNAME, secret),
+          new PrometheusProperties(true, secret),
           INVALID_SECRET_MESSAGE
       );
     }
@@ -172,7 +172,7 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
           .encodeToString(new byte[32]);
 
       assertConfigurationFailure(
-          new PrometheusProperties(true, PROMETHEUS_TEST_USERNAME, secret),
+          new PrometheusProperties(true, secret),
           INVALID_SECRET_MESSAGE
       );
     }
@@ -206,7 +206,7 @@ class PrometheusSecurityTests extends AbstractSecurityConfigWebMvcTest {
     void shouldRejectScrapingCredentials() throws Exception {
       mockMvc.perform(get(ApiRouteCatalog.ACTUATOR_PROMETHEUS_PATH)
               .header(HttpHeaders.AUTHORIZATION,
-                  basic(PROMETHEUS_TEST_USERNAME, PROMETHEUS_TEST_PASSWORD)))
+                  basic(PROMETHEUS_USERNAME, PROMETHEUS_TEST_PASSWORD)))
           .andExpect(status().isUnauthorized());
     }
 
