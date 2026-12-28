@@ -9,6 +9,7 @@
   ],
   "enabledManagers": [
     "github-actions",
+    "docker-compose",
     "custom.regex"
   ],
   "automerge": false,

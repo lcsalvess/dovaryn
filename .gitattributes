@@ -4,3 +4,8 @@
 # Dependabot writes the Windows Maven wrapper with CRLF line endings.
 # Preserve the file bytes to prevent Git from re-normalizing it on checkout.
 /mvnw.cmd -text -eol
+
+# Keep YAML configuration files consistently formatted with LF line endings.
+# This avoids Windows/Linux line-ending differences in Docker and CI environments.
+*.yaml text eol=lf
+*.yml text eol=lf

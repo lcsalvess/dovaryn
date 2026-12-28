@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: Dovaryn
+    orgId: 1
+    folder: Dovaryn
+    type: file
+    disableDeletion: true
+    editable: false
+
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,5 +1,6 @@
 package com.lcsalvess.dovaryn.integration.security.config.support;
 
+import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.PROMETHEUS_TEST_PASSWORD;
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.SECRET;
 import static com.lcsalvess.dovaryn.integration.security.config.support.SecurityConfigTestConstants.USERNAME;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -7,11 +8,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.lcsalvess.dovaryn.config.security.JwtServiceConfiguration;
+import com.lcsalvess.dovaryn.config.security.PrometheusSecurityConfig;
 import com.lcsalvess.dovaryn.config.security.SecurityConfig;
 import com.lcsalvess.dovaryn.entity.user.Role;
 import com.lcsalvess.dovaryn.entity.user.User;
 import com.lcsalvess.dovaryn.exception.messages.ApiErrorMessages;
 import com.lcsalvess.dovaryn.properties.security.JwtProperties;
+import com.lcsalvess.dovaryn.properties.security.PrometheusProperties;
 import com.lcsalvess.dovaryn.service.security.authentication.CustomUserDetailsService;
 import com.lcsalvess.dovaryn.service.security.jwt.JwtService;
 import com.lcsalvess.dovaryn.support.config.ExceptionHandlersConfig;
@@ -50,7 +53,8 @@ import org.springframework.web.context.WebApplicationContext;
 /**
  * Shared Spring MVC test configuration for security configuration tests.
  *
- * <p>Uses the real Spring Security filter chain and JWT configuration.
+ * <p>Uses the real Spring Security filter chains, including the dedicated
+ * Prometheus scraping chain, and the actual JWT configuration.
  * Only {@link CustomUserDetailsService} is replaced with a mock to avoid
  * database access.
  *
@@ -60,10 +64,14 @@ import org.springframework.web.context.WebApplicationContext;
 @WebMvcTest(controllers = SecurityProbeController.class)
 @AutoConfigureMockMvc(addFilters = false)
 @EnableWebSecurity
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({
+    JwtProperties.class,
+    PrometheusProperties.class
+})
 @Import({
-    SecurityConfig.class,
     JwtServiceConfiguration.class,
+    PrometheusSecurityConfig.class,
+    SecurityConfig.class,
     RestAuthenticationEntryPoint.class,
     RestAccessDeniedHandler.class,
     ExceptionHandlersConfig.class,
@@ -76,7 +84,10 @@ import org.springframework.web.context.WebApplicationContext;
     "springdoc.swagger-ui.enabled=true",
 
     "core.security.jwt.secret=" + SecurityConfigTestConstants.SECRET,
-    "core.security.jwt.expiration=3600"
+    "core.security.jwt.expiration=3600",
+
+    "core.security.prometheus.enabled=true",
+    "core.security.prometheus.password=" + PROMETHEUS_TEST_PASSWORD
 })
 public abstract class AbstractSecurityConfigWebMvcTest {
 

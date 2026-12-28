@@ -164,6 +164,9 @@ public final class ApiRouteCatalog {
   public static final String ACTUATOR_METRICS_PATTERN =
       ACTUATOR_METRICS_PATH + "/**";
 
+  public static final String ACTUATOR_PROMETHEUS_PATH =
+      "/actuator/prometheus";
+
   private ApiRouteCatalog() {
   }
 }
