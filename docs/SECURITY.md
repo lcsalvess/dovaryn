@@ -11,14 +11,14 @@ Authorization: Bearer <token>
 | Aspect                  | Behavior                                                                                                                                                                                                                              |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Token                   | JWT signed with HMAC (key of at least 256 bits), valid for 1 hour by default                                                                                                                                                          |
-| Token validation        | When a non-empty Bearer token is supplied, its signature, expiration, and issuer (`core.security.jwt.issuer`) are verified on every request, except for the login endpoint and, when scraping is enabled, `/actuator/prometheus`.                                                           |
+| Token validation        | When a non-empty Bearer token is supplied, its signature, expiration, and issuer (`core.security.jwt.issuer`) are verified on every request, except for the login endpoint and, when scraping is enabled, `/actuator/prometheus`.     |
 | Token version           | The `tv` claim is required and must be a non-negative integer within the supported integer range. It must match the user's `token_version` in the database. Missing, malformed, or mismatched versions result in `401 Unauthorized`.  |
 | Token revocation        | Password changes, user deactivation, role changes, and logout increment `token_version`, invalidating all previously issued tokens.                                                                                                   |
 | User status             | The user is loaded from the database whenever a Bearer token is validated. A deactivated user is rejected with `401 Unauthorized`.                                                                                                    |
 | Login of inactive users | Same `401 Unauthorized` status and message as wrong credentials, with a password check against a dummy hash to keep the response time similar.                                                                                        |
 | Startup check           | The application does not start if `JWT_SECRET` is missing, is not valid Base64, or is too short.                                                                                                                                      |
 | Public routes           | `POST /api/v1/auth/login`, `/actuator/health/liveness`, `/actuator/health/readiness`, and OpenAPI routes only when enabled in the `local` profile and `prod` is not active (`/swagger-ui/**`, `/swagger-ui.html`, `/v3/api-docs/**`). |
-| Metrics scraping        | `/actuator/prometheus` accepts only the dedicated HTTP Basic credential, and only when scraping is enabled. See [Prometheus Metrics Scraping](#prometheus-metrics-scraping). |
+| Metrics scraping        | `/actuator/prometheus` accepts only the dedicated HTTP Basic credential, and only when scraping is enabled. See [Prometheus Metrics Scraping](#prometheus-metrics-scraping).                                                          |
 | Authenticated routes    | `GET /api/v1/users/me`, `PATCH /api/v1/auth/password`, and `POST /api/v1/auth/logout` are available to any authenticated user, regardless of role.                                                                                    |
 | Protected routes        | Endpoints explicitly configured with authorization rules require a valid token and the role assigned to the endpoint. Unmatched routes are denied by default.                                                                         |
 | Invalid token           | `401 Unauthorized` (invalid, expired, revoked, or malformed token).                                                                                                                                                                   |
@@ -51,20 +51,20 @@ Changing one's own password is available to every authenticated user. The curren
 
 `/actuator/prometheus` exposes the application metrics in the Prometheus format. It has its own security filter chain, isolated from JWT authentication and from the application users.
 
-| Aspect            | Behavior                                                                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Default           | Disabled. No request can read the metrics: anonymous requests receive `401` and authenticated users `403`.                          |
-| Authentication    | HTTP Basic with a single technical credential, held in memory as a BCrypt hash. It is not a database user.                           |
-| Isolation         | Application users and JWTs are not accepted, and the scraping credential does not authenticate on any API route.                     |
-| Rejected requests | `401 Unauthorized` for missing or wrong credentials.                                                                                  |
-| Startup check     | When enabled, the application does not start if the scraping password is missing or does not have the required format.                |
+| Aspect            | Behavior                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Default           | Disabled. No request can read the metrics: anonymous requests receive `401` and authenticated users `403`.             |
+| Authentication    | HTTP Basic with a single technical credential, held in memory as a BCrypt hash. It is not a database user.             |
+| Isolation         | Application users and JWTs are not accepted, and the scraping credential does not authenticate on any API route.       |
+| Rejected requests | `401 Unauthorized` for missing or wrong credentials.                                                                   |
+| Startup check     | When enabled, the application does not start if the scraping password is missing or does not have the required format. |
 
 ### Configuration
 
-| Environment variable         | Default      | Description                                                 |
-| ---------------------------- | ------------ | ----------------------------------------------------------- |
-| `PROMETHEUS_SCRAPE_ENABLED`  | `false`      | Enables the scraping endpoint                               |
-| `PROMETHEUS_SCRAPE_PASSWORD` | —            | 32 random bytes encoded as unpadded URL-safe Base64         |
+| Environment variable         | Default | Description                                         |
+| ---------------------------- | ------- | --------------------------------------------------- |
+| `PROMETHEUS_SCRAPE_ENABLED`  | `false` | Enables the scraping endpoint                       |
+| `PROMETHEUS_SCRAPE_PASSWORD` | —       | 32 random bytes encoded as unpadded URL-safe Base64 |
 
 The technical username is fixed as `prometheus` in `PrometheusSecurityConfig`.
 The scraping password is configurable through an environment variable.
@@ -108,6 +108,13 @@ The application validates the format and size of the password, not how it was ge
 - **Low BCrypt cost.** The credential is verified on every authenticated scrape. Credentialed authentication attempts also require password verification. A cost of 4 limits the CPU spent per attempt, which is acceptable only because the password is expected to have 256 bits of entropy.
 - **No rate limit or audit.** Attempts on this endpoint are neither limited nor recorded in `audit_events`. Restrict it to the trusted observability network.
 - **Transport.** HTTP Basic only encodes the credential. Use TLS whenever the traffic leaves the local machine or a trusted network.
+
+### Local Observability Stack
+
+- Prometheus and Grafana publish their ports on `127.0.0.1` only. Prometheus has no authentication of its own.
+- Grafana disables anonymous access and self-registration.
+- Passwords are mounted as Compose secrets from `.secrets`, which is ignored by Git. They are stored in plain text on the host.
+- Container images are pinned by digest.
 
 > [!WARNING]
 > Never commit the scraping password to the repository, and do not expose `/actuator/prometheus` to the public internet.

@@ -6,6 +6,7 @@
 - PostgreSQL 18 (reference version)
 - Maven (or the included Maven Wrapper)
 - Git
+- Docker with Docker Compose (optional, only for the observability stack)
 
 PostgreSQL 18 is the reference version for local development and the full CI quality checks. The CI pipeline also runs compatibility tests against PostgreSQL 19, but Checkstyle, SpotBugs, and JaCoCo quality checks are skipped for that compatibility run.
 
@@ -121,31 +122,33 @@ Use the `local` profile for development.
 
 The following table lists the environment variables used by each profile and by the independent migration process.
 
-| Variable                 | Required            | Description                                                                                   |
-| ------------------------ | ------------------- | --------------------------------------------------------------------------------------------- |
-| `SPRING_PROFILES_ACTIVE` | Yes                 | Active profile (`local`, `prod`, or `test`); the application does not start without one       |
-| `DB_LOCAL_URL`           | Local               | JDBC URL of the local PostgreSQL database                                                     |
-| `DB_LOCAL_USERNAME`      | Local               | Local runtime datasource username (`dovaryn_api`)                                             |
-| `DB_LOCAL_PASSWORD`      | Local               | Local runtime datasource password                                                             |
-| `DB_PROD_URL`            | Production          | JDBC URL of the production PostgreSQL database                                                |
-| `DB_PROD_USERNAME`       | Production          | Production runtime datasource username (`dovaryn_api`)                                        |
-| `DB_PROD_PASSWORD`       | Production          | Production runtime datasource password                                                        |
-| `FLYWAY_URL`             | Migration operation | JDBC URL used by the Flyway Maven Plugin                                                      |
-| `FLYWAY_USER`            | Migration operation | Migration database username (`dovaryn_migrator`)                                              |
-| `FLYWAY_PASSWORD`        | Migration operation | Password of the migration database user                                                       |
-| `DB_TEST_URL`            | Test                | JDBC URL of the PostgreSQL test database                                                      |
-| `DB_TEST_USERNAME`       | Test                | Test database username (`dovaryn_tester`), used by both the application datasource and Flyway |
-| `DB_TEST_PASSWORD`       | Test                | Test database password, used by both the application datasource and Flyway                    |
-| `JWT_SECRET`             | Yes                 | Base64-encoded secret used to sign JWTs, with at least 256 bits of key material               |
-| `AUDIT_LOCAL_HMAC_KEY`   | Local               | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                 |
-| `AUDIT_PROD_HMAC_KEY`    | Production          | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                 |
-| `AUDIT_TEST_HMAC_KEY`    | Test                | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                 |
-| `ADMIN_FULL_NAME`        | Conditional         | Full name of the initial administrator                                                        |
-| `ADMIN_USERNAME`         | Conditional         | Username of the initial administrator                                                         |
-| `ADMIN_EMAIL`            | Conditional         | Email address of the initial administrator                                                    |
-| `ADMIN_PASSWORD`         | Conditional         | Password of the initial administrator                                                         |
-| `PROXY_IP_HEADER`        | No                  | Header with the original client IP behind a reverse proxy (for example, `X-Forwarded-For`)    |
-| `TRUSTED_PROXIES`        | No                  | Regular expression with the IPs of the trusted proxies; without it the header is ignored      |
+| Variable                     | Required            | Description                                                                                       |
+| ---------------------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| `SPRING_PROFILES_ACTIVE`     | Yes                 | Active profile (`local`, `prod`, or `test`); the application does not start without one           |
+| `DB_LOCAL_URL`               | Local               | JDBC URL of the local PostgreSQL database                                                         |
+| `DB_LOCAL_USERNAME`          | Local               | Local runtime datasource username (`dovaryn_api`)                                                 |
+| `DB_LOCAL_PASSWORD`          | Local               | Local runtime datasource password                                                                 |
+| `DB_PROD_URL`                | Production          | JDBC URL of the production PostgreSQL database                                                    |
+| `DB_PROD_USERNAME`           | Production          | Production runtime datasource username (`dovaryn_api`)                                            |
+| `DB_PROD_PASSWORD`           | Production          | Production runtime datasource password                                                            |
+| `FLYWAY_URL`                 | Migration operation | JDBC URL used by the Flyway Maven Plugin                                                          |
+| `FLYWAY_USER`                | Migration operation | Migration database username (`dovaryn_migrator`)                                                  |
+| `FLYWAY_PASSWORD`            | Migration operation | Password of the migration database user                                                           |
+| `DB_TEST_URL`                | Test                | JDBC URL of the PostgreSQL test database                                                          |
+| `DB_TEST_USERNAME`           | Test                | Test database username (`dovaryn_tester`), used by both the application datasource and Flyway     |
+| `DB_TEST_PASSWORD`           | Test                | Test database password, used by both the application datasource and Flyway                        |
+| `JWT_SECRET`                 | Yes                 | Base64-encoded secret used to sign JWTs, with at least 256 bits of key material                   |
+| `AUDIT_LOCAL_HMAC_KEY`       | Local               | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
+| `AUDIT_PROD_HMAC_KEY`        | Production          | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
+| `AUDIT_TEST_HMAC_KEY`        | Test                | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
+| `ADMIN_FULL_NAME`            | Conditional         | Full name of the initial administrator                                                            |
+| `ADMIN_USERNAME`             | Conditional         | Username of the initial administrator                                                             |
+| `ADMIN_EMAIL`                | Conditional         | Email address of the initial administrator                                                        |
+| `ADMIN_PASSWORD`             | Conditional         | Password of the initial administrator                                                             |
+| `PROXY_IP_HEADER`            | No                  | Header with the original client IP behind a reverse proxy (for example, `X-Forwarded-For`)        |
+| `TRUSTED_PROXIES`            | No                  | Regular expression with the IPs of the trusted proxies; without it the header is ignored          |
+| `PROMETHEUS_SCRAPE_ENABLED`  | No                  | Enables the `/actuator/prometheus` scraping credential (default `false`)                          |
+| `PROMETHEUS_SCRAPE_PASSWORD` | Conditional         | Scraping password, required when scraping is enabled: 32 random bytes as unpadded URL-safe Base64 |
 
 `Local`, `Production`, and `Test` indicate that the corresponding variables are required when running with that profile.
 
@@ -162,7 +165,7 @@ Keep each key stable to preserve consistent pseudonyms across audit events. Rota
 > [!WARNING]
 > Never commit local or production keys to source control. In CI, the GitHub Actions workflow generates the test key ephemerally for each run, so no test key is stored in the repository.
 
-`Conditional` means these variables are required only when no `ADMIN` account exists and `bootstrap.admin.required=true`. When bootstrap is optional, they may be omitted.
+For the `ADMIN_*` variables, `Conditional` means they are required only when no `ADMIN` account exists and `bootstrap.admin.required=true`. When bootstrap is optional, they may be omitted.
 
 Database credentials are separated according to their responsibilities:
 
@@ -383,6 +386,88 @@ Use the **Authorize** button and enter the JWT returned by `/api/v1/auth/login` 
 In the `prod` profile, the OpenAPI documentation and Swagger UI are disabled.
 
 For request examples, see the [API reference](API_REFERENCE.md).
+
+---
+
+## Observability Stack
+
+`compose.yaml` runs Prometheus and Grafana locally. The API is not part of the Compose project: it runs on the host, and Prometheus reaches it at `host.docker.internal:8080`.
+
+| Service    | URL                     | Credential                                  |
+| ---------- | ----------------------- | ------------------------------------------- |
+| Prometheus | `http://localhost:9090` | None                                        |
+| Grafana    | `http://localhost:3000` | `admin` and the Grafana admin password file |
+
+Both ports are bound to `127.0.0.1` only.
+
+### 1. Create the secret files
+
+Compose reads two files from `.secrets/`, which is ignored by Git. Run the commands from the repository root.
+
+**Windows (PowerShell):**
+
+```powershell
+New-Item -ItemType Directory -Force .secrets | Out-Null
+
+function New-Secret {
+    $bytes = [byte[]]::new(32)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    [Convert]::ToBase64String($bytes).TrimEnd([char]'=').Replace('+', '-').Replace('/', '_')
+}
+
+[System.IO.File]::WriteAllText("$PWD\.secrets\prometheus_scrape_password", (New-Secret))
+[System.IO.File]::WriteAllText("$PWD\.secrets\grafana_admin_password", (New-Secret))
+```
+
+**Linux / macOS:**
+
+```bash
+mkdir -p .secrets
+
+for name in prometheus_scrape_password grafana_admin_password; do
+  openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > ".secrets/$name"
+done
+```
+
+The containers run as non-root users and must be able to read these files. On Linux, restricting them to the owner (`chmod 600`) prevents the services from reading them.
+
+### 2. Start the API with scraping enabled
+
+The API must receive the same password stored in `.secrets/prometheus_scrape_password`. Set these variables in addition to the ones described above.
+
+**Windows (PowerShell):**
+
+```powershell
+$env:PROMETHEUS_SCRAPE_ENABLED = "true"
+$env:PROMETHEUS_SCRAPE_PASSWORD = Get-Content .secrets\prometheus_scrape_password -Raw
+.\mvnw.cmd spring-boot:run
+```
+
+**Linux / macOS:**
+
+```bash
+export PROMETHEUS_SCRAPE_ENABLED=true
+export PROMETHEUS_SCRAPE_PASSWORD="$(cat .secrets/prometheus_scrape_password)"
+./mvnw spring-boot:run
+```
+
+### 3. Start the services
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+In Prometheus, **Status > Target health** must show the `dovaryn` job as `UP`. In Grafana, open the **Dovaryn** folder to find the provisioned dashboard.
+
+| Symptom                      | Likely cause                                                              |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| Target returns `401`         | Scraping disabled, or the API password differs from the secret file       |
+| Target connection refused    | API not running on port 8080, or a host firewall blocking the container   |
+| Grafana rejects the password | The password file changed after the `grafana_data` volume was initialized |
+
+To stop the services, run `docker compose down`. Metrics and Grafana data are kept in named volumes. `docker compose down -v` also deletes them.
 
 ---
 

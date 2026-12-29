@@ -33,6 +33,9 @@ The project explores software engineering practices through the development of a
 | Spring Scheduling    | —       | Scheduled yield processing, balance reconciliation, and idempotency cleanup    |
 | Spring Boot Actuator | —       | Health, info, metrics, and probes                                              |
 | Micrometer           | —       | Metrics and observability                                                      |
+| Prometheus           | 3.17.0  | Metrics collection and alert rules                                             |
+| Grafana              | 13.4.1  | Metrics dashboards                                                             |
+| Docker Compose       | —       | Optional local observability stack                                             |
 | JWT (JJWT)           | —       | Stateless authentication                                                       |
 | BCrypt               | —       | Password hashing                                                               |
 | PostgreSQL           | 18      | Relational database                                                            |
@@ -94,7 +97,8 @@ For the package structure, request flow, and architectural details, see the [Arc
 - **Audit growth protection**: repeated client errors are deduplicated, request paths are reduced to known routes, and audit writes pause briefly during database outages, so clients cannot control the size of the table and an outage is not amplified.
 - **Decoupled operation logging** using Spring application events.
 - **Request tracing** with a correlation ID present in the response header and in every log line.
-- **Observability** with Spring Boot Actuator (health, info, metrics, and public liveness/readiness probes) and Micrometer timers.
+- **Observability** with Spring Boot Actuator (health, info, metrics, and public liveness/readiness probes) and Micrometer timers, counters, and gauges.
+- **Monitoring stack**: optional Docker Compose setup with Prometheus and Grafana, a provisioned dashboard, and alert rules. Metrics are scraped with a dedicated HTTP Basic credential, disabled by default.
 
 ### Data Integrity and Validation
 
@@ -146,7 +150,7 @@ Full request and response schemas are available through Swagger UI when running 
 
 ## Operations
 
-Error handling, application logging, correlation IDs, database backup and recovery, migration procedures, Actuator endpoints, and custom metrics are covered in the [Operations Guide](docs/OPERATIONS.md).
+Error handling, application logging, correlation IDs, database backup and recovery, migration procedures, Actuator endpoints, custom metrics, the monitoring dashboard, and alert rules are covered in the [Operations Guide](docs/OPERATIONS.md).
 
 ---
 
@@ -263,6 +267,10 @@ export SPRING_PROFILES_ACTIVE=local
 The application uses `DB_LOCAL_USERNAME` and `DB_LOCAL_PASSWORD` to connect as `dovaryn_api`. It does not need the migration password or Flyway environment variables to start.
 
 The API will be available at `http://localhost:8080`.
+
+#### 5. Start the observability stack (optional)
+
+Prometheus and Grafana run through Docker Compose and require local secret files and metrics scraping enabled in the API. Follow [Observability Stack](docs/DEVELOPMENT.md#observability-stack) in the Development Guide.
 
 ### API Documentation
 

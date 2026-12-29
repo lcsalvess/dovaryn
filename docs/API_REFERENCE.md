@@ -98,7 +98,7 @@ To keep pagination deterministic, each endpoint adds a stable, unique tie-breake
 
 | Endpoint                                                   | Filters                                                                                                  | Sortable fields                                                                                                                   | Default sort                                 | Tie-breaker            | Default size |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------- | -----------: |
-| `GET /api/v1/users`                                        | `search`, `role`, `active`                                                                               | `employeeId`, `fullName`, `username`, `email`, `role`, `active`                                                                    | `employeeId` ascending                       | `employeeId` ascending | 20           |
+| `GET /api/v1/users`                                        | `search`, `role`, `active`                                                                               | `employeeId`, `fullName`, `username`, `email`, `role`, `active`                                                                   | `employeeId` ascending                       | `employeeId` ascending | 20           |
 | `GET /api/v1/clients`                                      | `name`                                                                                                   | `id`, `name`                                                                                                                      | `id` ascending                               | `id` ascending         | 10           |
 | `GET /api/v1/accounts`                                     | None                                                                                                     | `accountNumber`, `balance`, `status`, `type`                                                                                      | `accountNumber` ascending                    | `id` ascending         | 10           |
 | `GET /api/v1/clients/{clientId}/accounts`                  | `type`, `status`                                                                                         | `accountNumber`, `balance`, `status`, `type`                                                                                      | `accountNumber` ascending                    | `id` ascending         | 10           |
@@ -183,13 +183,16 @@ Address lookup is not exposed as a standalone endpoint. It is performed internal
 
 ## Actuator Endpoints
 
-| Method | Endpoint                     | Description                  | Access              |
-| ------ | ---------------------------- | ---------------------------- | ------------------- |
-| `GET`  | `/actuator/health/liveness`  | Liveness probe (no details)  | Public              |
-| `GET`  | `/actuator/health/readiness` | Readiness probe (no details) | Public              |
-| `GET`  | `/actuator/health`           | Application health           | `EMPLOYEE`, `ADMIN` |
-| `GET`  | `/actuator/info`             | Application information      | `EMPLOYEE`, `ADMIN` |
-| `GET`  | `/actuator/metrics`          | Micrometer metrics           | `ADMIN`             |
+| Method | Endpoint                     | Description                  | Access                           |
+| ------ | ---------------------------- | ---------------------------- | -------------------------------- |
+| `GET`  | `/actuator/health/liveness`  | Liveness probe (no details)  | Public                           |
+| `GET`  | `/actuator/health/readiness` | Readiness probe (no details) | Public                           |
+| `GET`  | `/actuator/health`           | Application health           | `EMPLOYEE`, `ADMIN`              |
+| `GET`  | `/actuator/info`             | Application information      | `EMPLOYEE`, `ADMIN`              |
+| `GET`  | `/actuator/metrics`          | Micrometer metrics           | `ADMIN`                          |
+| `GET`  | `/actuator/prometheus`       | Metrics in Prometheus format | Scraping credential (HTTP Basic) |
+
+The scraping endpoint is disabled by default. See [Prometheus Metrics Scraping](SECURITY.md#prometheus-metrics-scraping).
 
 ---
 
