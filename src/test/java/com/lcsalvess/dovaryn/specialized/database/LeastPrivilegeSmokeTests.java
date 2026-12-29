@@ -34,9 +34,10 @@ import org.junit.jupiter.api.Test;
  * <p>Regular tests run as the schema owner, so missing grants (such as UPDATE
  * on checking_accounts) would otherwise go unnoticed.
  *
- * <p>Also verifies that application objects and Flyway history reside in the
- * dedicated {@code dovaryn_core} schema, that the runtime role cannot create
- * objects in either schema, and that ledger append-only triggers remain enabled.
+ * <p>Also verifies that application objects reside in the dedicated
+ * {@code dovaryn_core} schema and Flyway history resides in the dedicated
+ * {@code flyway} schema, that the runtime role cannot create objects in
+ * either schema, and that ledger append-only triggers remain enabled.
  *
  * <p>The {@code afterMigrate} callback automatically invokes a restricted
  * administrative helper after V35 to revoke the migration role's temporary
@@ -50,14 +51,17 @@ import org.junit.jupiter.api.Test;
  *
  * <p>Must run before {@code RuntimePrivilegesEndToEndTests} against the same
  * database. This test verifies migrations from an empty database, including
- * the Flyway session timezone and the transition to {@code dovaryn_core}. The
- * CI job runs both classes in separate steps, in this order.
+ * the Flyway session timezone and the transition of application objects to
+ * {@code dovaryn_core}, while migration metadata remains in {@code flyway}.
+ * The CI job runs both classes in separate steps, in this order.
  */
 class LeastPrivilegeSmokeTests {
 
   private static final String PERMISSION_DENIED = "42501";
 
   private static final String CORE_SCHEMA = "dovaryn_core";
+
+  private static final String FLYWAY_SCHEMA = "flyway";
 
   private static final List<String> DEDICATED_SCHEMA_RELATIONS = List.of(
       "accounts",
@@ -71,7 +75,6 @@ class LeastPrivilegeSmokeTests {
       "transaction_idempotency_requests",
       "transactions",
       "users",
-      "flyway_schema_history",
       "account_number_seq",
       "employee_id_seq"
   );
@@ -103,7 +106,8 @@ class LeastPrivilegeSmokeTests {
             credentials.migratorUsername(),
             credentials.migratorPassword()
         )
-        .defaultSchema(CORE_SCHEMA)
+        .defaultSchema(FLYWAY_SCHEMA)
+        .schemas(FLYWAY_SCHEMA, CORE_SCHEMA)
         .locations("filesystem:database/migration")
         .callbackLocations(
             "filesystem:database/migration",
@@ -120,7 +124,7 @@ class LeastPrivilegeSmokeTests {
   }
 
   @Test
-  @DisplayName("Application objects and Flyway history reside only in the dedicated schema")
+  @DisplayName("Application objects reside only in the dedicated application schema")
   void shouldKeepApplicationObjectsInDedicatedSchema() throws SQLException {
     try (Connection connection = openMigratorConnection()) {
       for (String relation : DEDICATED_SCHEMA_RELATIONS) {
@@ -154,6 +158,28 @@ class LeastPrivilegeSmokeTests {
   }
 
   @Test
+  @DisplayName("Flyway history resides only in the dedicated metadata schema")
+  void shouldKeepFlywayHistoryInDedicatedSchema() throws SQLException {
+    try (Connection connection = openMigratorConnection()) {
+      String target = FLYWAY_SCHEMA + ".flyway_schema_history";
+
+      assertNotNull(
+          relationNameOrNull(connection, target),
+          () -> "Expected Flyway history in dedicated schema: " + target
+      );
+
+      for (String schema : List.of(CORE_SCHEMA, "public")) {
+        String unexpected = schema + ".flyway_schema_history";
+
+        assertNull(
+            relationNameOrNull(connection, unexpected),
+            () -> "Flyway history must not remain in: " + unexpected
+        );
+      }
+    }
+  }
+
+  @Test
   @DisplayName("Runtime role has only the required schema privileges")
   void shouldRestrictRuntimeSchemaPrivileges() throws SQLException {
     String sql =
@@ -161,23 +187,43 @@ class LeastPrivilegeSmokeTests {
         SELECT
             has_schema_privilege(current_user, '%s', 'USAGE'),
             has_schema_privilege(current_user, '%s', 'CREATE'),
+            has_schema_privilege(current_user, '%s', 'USAGE'),
+            has_schema_privilege(current_user, '%s', 'CREATE'),
             has_schema_privilege(current_user, 'public', 'CREATE')
-        """.formatted(CORE_SCHEMA, CORE_SCHEMA);
+        """.formatted(
+            CORE_SCHEMA,
+            CORE_SCHEMA,
+            FLYWAY_SCHEMA,
+            FLYWAY_SCHEMA
+        );
 
     try (Connection connection = openAppConnection();
          Statement statement = connection.createStatement();
          ResultSet resultSet = statement.executeQuery(sql)) {
       assertTrue(resultSet.next());
+
       assertTrue(
           resultSet.getBoolean(1),
           "Runtime role must have USAGE on " + CORE_SCHEMA + "."
       );
+
       assertFalse(
           resultSet.getBoolean(2),
           "Runtime role must not have CREATE on " + CORE_SCHEMA + "."
       );
+
       assertFalse(
           resultSet.getBoolean(3),
+          "Runtime role must not have USAGE on " + FLYWAY_SCHEMA + "."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(4),
+          "Runtime role must not have CREATE on " + FLYWAY_SCHEMA + "."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(5),
           "Runtime role must not have CREATE on public."
       );
     }
@@ -196,8 +242,15 @@ class LeastPrivilegeSmokeTests {
                   AND success
             ),
             has_schema_privilege(current_user, '%s', 'CREATE'),
+            has_schema_privilege(current_user, '%s', 'USAGE'),
+            has_schema_privilege(current_user, '%s', 'CREATE'),
             has_schema_privilege(current_user, 'public', 'CREATE')
-        """.formatted(CORE_SCHEMA, CORE_SCHEMA);
+        """.formatted(
+            FLYWAY_SCHEMA,
+            CORE_SCHEMA,
+            FLYWAY_SCHEMA,
+            FLYWAY_SCHEMA
+        );
 
     try (Connection connection = openMigratorConnection();
          Statement statement = connection.createStatement();
@@ -206,12 +259,24 @@ class LeastPrivilegeSmokeTests {
       assertTrue(resultSet.next());
 
       assertTrue(resultSet.getBoolean(1), "V35 must be successfully applied.");
+
       assertTrue(
           resultSet.getBoolean(2),
           "Migrator must retain CREATE on " + CORE_SCHEMA + "."
       );
-      assertFalse(
+
+      assertTrue(
           resultSet.getBoolean(3),
+          "Migrator must retain USAGE on " + FLYWAY_SCHEMA + "."
+      );
+
+      assertTrue(
+          resultSet.getBoolean(4),
+          "Migrator must retain CREATE on " + FLYWAY_SCHEMA + "."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(5),
           "Migrator must not retain CREATE on public after V35."
       );
     }
@@ -629,10 +694,11 @@ class LeastPrivilegeSmokeTests {
         "SELECT nextval('dovaryn_core.employee_id_seq')",
 
         // Flyway metadata is reserved for the migration role.
-        "SELECT 1 FROM dovaryn_core.flyway_schema_history LIMIT 1",
+        "SELECT 1 FROM flyway.flyway_schema_history LIMIT 1",
 
-        // Runtime role cannot create objects in either schema.
+        // Runtime cannot create objects in application, metadata, or public schemas.
         "CREATE TABLE dovaryn_core.privilege_smoke_probe (id integer)",
+        "CREATE TABLE flyway.privilege_smoke_probe (id integer)",
         "CREATE TABLE public.privilege_smoke_probe (id integer)",
 
         // Runtime role cannot invoke administrative functions.
@@ -668,7 +734,8 @@ class LeastPrivilegeSmokeTests {
             credentials.migratorUsername(),
             credentials.migratorPassword()
         )
-        .defaultSchema(CORE_SCHEMA)
+        .defaultSchema(FLYWAY_SCHEMA)
+        .schemas(FLYWAY_SCHEMA, CORE_SCHEMA)
         .locations("filesystem:database/migration")
         .callbackLocations(
             "filesystem:database/migration",

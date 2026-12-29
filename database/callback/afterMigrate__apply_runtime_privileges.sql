@@ -15,6 +15,10 @@
 -- If Flyway runs as any other user, startup fails instead of silently
 -- leaving the runtime role without (or with excess) privileges.
 --
+-- The Flyway metadata schema is independent from the application schema.
+-- Its history table must be owned by dovaryn_migrator and inaccessible
+-- to dovaryn_api and PUBLIC.
+--
 -- The whole policy is one DO block, so there is no window in which
 -- dovaryn_api has lost its grants but not yet received them.
 
@@ -44,19 +48,103 @@ $$
         END IF;
 
         -- ============================================================
-        -- Migration prerequisites
+        -- Flyway metadata schema invariant
         -- ============================================================
 
-        -- Check that the history table exists before querying it.
+        -- The dedicated metadata schema must:
+        --   1. exist and belong to dovaryn_migrator;
+        --   2. contain Flyway's history table;
+        --   3. have the history table owned by dovaryn_migrator;
+        --   4. remain inaccessible to dovaryn_api and PUBLIC.
+        --
+        -- The runtime role must never access migration metadata.
+
+        IF NOT EXISTS (SELECT 1
+                       FROM pg_catalog.pg_namespace AS n
+                       WHERE n.nspname = 'flyway'
+                         AND n.nspowner = migrator_oid) THEN
+            RAISE EXCEPTION
+                'Flyway schema must exist and be owned by dovaryn_migrator.';
+        END IF;
+
         IF pg_catalog.to_regclass(
-                'dovaryn_core.flyway_schema_history'
+                'flyway.flyway_schema_history'
            ) IS NULL THEN
             RAISE EXCEPTION
-                'Cannot apply runtime privileges before V35: Flyway history table is missing from dovaryn_core.';
+                'Flyway history table is missing from the dedicated flyway schema.';
         END IF;
 
         IF NOT EXISTS (SELECT 1
-                       FROM dovaryn_core.flyway_schema_history
+                       FROM pg_catalog.pg_class AS c
+                                JOIN pg_catalog.pg_namespace AS n
+                                     ON n.oid = c.relnamespace
+                       WHERE n.nspname = 'flyway'
+                         AND c.relname = 'flyway_schema_history'
+                         AND c.relkind = 'r'
+                         AND c.relowner = migrator_oid) THEN
+            RAISE EXCEPTION
+                'Flyway history table must be owned by dovaryn_migrator.';
+        END IF;
+
+        -- Reapply the metadata schema access policy.
+        -- The ownership invariant above guarantees that these REVOKEs
+        -- can be applied by dovaryn_migrator.
+
+        REVOKE ALL PRIVILEGES
+            ON SCHEMA flyway
+            FROM PUBLIC, dovaryn_api;
+
+        GRANT USAGE, CREATE
+            ON SCHEMA flyway
+            TO dovaryn_migrator;
+
+        REVOKE ALL PRIVILEGES
+            ON ALL TABLES IN SCHEMA flyway
+            FROM PUBLIC, dovaryn_api;
+
+        REVOKE ALL PRIVILEGES
+            ON ALL SEQUENCES IN SCHEMA flyway
+            FROM PUBLIC, dovaryn_api;
+
+        REVOKE EXECUTE
+            ON ALL FUNCTIONS IN SCHEMA flyway
+            FROM PUBLIC, dovaryn_api;
+
+        -- Fail if access remains through role membership or another
+        -- effective privilege path.
+
+        IF pg_catalog.has_schema_privilege(
+                'dovaryn_api',
+                'flyway',
+                'USAGE, CREATE'
+           ) THEN
+            RAISE EXCEPTION
+                'dovaryn_api must not have USAGE or CREATE on the flyway schema.';
+        END IF;
+
+        IF EXISTS (SELECT 1
+                   FROM pg_catalog.pg_namespace AS n
+                            CROSS JOIN LATERAL pg_catalog.aclexplode(
+                           COALESCE(
+                                   n.nspacl,
+                                   pg_catalog.acldefault('n', n.nspowner)
+                           )
+                                               ) AS acl
+                   WHERE n.nspname = 'flyway'
+                     AND acl.grantee = 0
+                     AND acl.privilege_type IN ('USAGE', 'CREATE')) THEN
+            RAISE EXCEPTION
+                'PUBLIC must not have USAGE or CREATE on the flyway schema.';
+        END IF;
+
+        -- ============================================================
+        -- Migration prerequisites
+        -- ============================================================
+
+        -- The migration history is maintained exclusively in flyway.
+
+        IF NOT EXISTS (SELECT 1
+                       FROM flyway.flyway_schema_history
                        WHERE version = '35'
                          AND success) THEN
             RAISE EXCEPTION
@@ -127,12 +215,13 @@ $$
                                  ON n.oid = c.relnamespace
                    WHERE n.nspname = 'dovaryn_core'
                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-                     AND c.relowner <> migrator_oid) OR EXISTS (SELECT 1
-                                                                FROM pg_catalog.pg_proc AS p
-                                                                         JOIN pg_catalog.pg_namespace AS n
-                                                                              ON n.oid = p.pronamespace
-                                                                WHERE n.nspname = 'dovaryn_core'
-                                                                  AND p.proowner <> migrator_oid) THEN
+                     AND c.relowner <> migrator_oid)
+            OR EXISTS (SELECT 1
+                       FROM pg_catalog.pg_proc AS p
+                                JOIN pg_catalog.pg_namespace AS n
+                                     ON n.oid = p.pronamespace
+                       WHERE n.nspname = 'dovaryn_core'
+                         AND p.proowner <> migrator_oid) THEN
             RAISE EXCEPTION
                 'All dovaryn_core tables, sequences and functions must be owned by dovaryn_migrator.';
         END IF;

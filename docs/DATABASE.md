@@ -48,9 +48,9 @@ The `test` profile is intentionally different: Spring Boot-managed Flyway remain
 ### Schema and Migration Conventions
 
 - Flyway connections explicitly initialize their session timezone to `America/Sao_Paulo` through the SQL callback `database/migration/afterConnect.sql`. The callback is explicitly included in the Flyway Maven Plugin configuration and in the normal test profile's callback locations. Programmatically configured Flyway instances used by specialized database tests also load the filesystem migration callbacks. This makes SQL migration timestamp handling independent of the PostgreSQL server and JVM default timezone settings. Migrations that use `CURRENT_TIMESTAMP` with timezone-naive columns must follow this explicit session-timezone convention.
-- The application tables, sequences, and functions are managed in `dovaryn_core`. Flyway's `flyway_schema_history` is also stored there. In fresh databases, the Flyway Maven Plugin creates its history in the configured default schema. For existing databases, `prepare-existing-schema.sql` relocates the history table from `public` before V35 is applied.
-- `beforeEachMigrate.sql` sets the migration session's `search_path` to `public, dovaryn_core`. This preserves the resolution order expected by historical migrations V1–V34, while new migrations must explicitly qualify application objects with `dovaryn_core`.
-- `spring.datasource.hikari.schema` and `hibernate.default_schema` point to `dovaryn_core` for application connections. The Flyway Maven Plugin uses `dovaryn_core` through its `defaultSchema` configuration in `pom.xml`. The test profile explicitly sets `spring.flyway.default-schema=dovaryn_core` for Spring Boot-managed test migrations.
+- The application tables, sequences, and functions are managed in `dovaryn_core`. Flyway's `flyway_schema_history` is stored separately in the dedicated `flyway` schema. In fresh databases, Flyway creates or uses the configured metadata schema. For existing databases that have not yet applied V35, `prepare-existing-schema.sql` relocates the history table to `flyway` before V35 is applied.
+- `beforeEachMigrate.sql` sets the migration session's `search_path` to `public, dovaryn_core`. This preserves the resolution order expected by historical migrations V1–V34, while new migrations must explicitly qualify application objects with `dovaryn_core`. The `flyway` schema is reserved for migration metadata and is not included in this search path.
+- `spring.datasource.hikari.schema` and `hibernate.default_schema` point to `dovaryn_core` for application connections. The Flyway Maven Plugin uses `flyway` as its `defaultSchema` and manages `flyway` and `dovaryn_core` through its `schemas` configuration. Spring Boot-managed Flyway uses the corresponding `spring.flyway.default-schema` and `spring.flyway.schemas` properties from `application.properties`.
 - Schema changes must be added as new versioned migrations (`V37__description.sql`, and so on). Migrations that have already been applied must not be edited, because Flyway validates their checksums, comments included. Changes to the runtime role's privilege policy belong in `database/callback/afterMigrate__apply_runtime_privileges.sql`, not in previously applied migrations.
 
 ### Index Migrations on Large Tables
@@ -67,7 +67,8 @@ Local and production database migrations are executed independently of the Sprin
 
 The plugin configuration establishes:
 
-- `defaultSchema`: `dovaryn_core`.
+- `defaultSchema`: `flyway`.
+- `schemas`: `flyway` and `dovaryn_core`.
 - `locations`: `filesystem:database/migration`.
 - `callbackLocations`: `filesystem:database/migration` and `filesystem:database/callback`.
 - `cleanDisabled`: `true`.
@@ -151,25 +152,26 @@ Notes:
 
 ### Schema Organization
 
-The database uses three schemas with separate responsibilities:
+The database uses four schemas with separate responsibilities:
 
 - `public` is the PostgreSQL default schema and remains available for compatibility with historical migrations V1–V34. Application objects are moved out of this schema by V35. Neither `dovaryn_api` nor `PUBLIC` may create objects in it. `dovaryn_migrator` receives temporary `CREATE` access while legacy migrations still need it; this privilege is revoked automatically after V35 through the configured migration callback.
-- `dovaryn_core` contains the application tables, sequences, functions, and Flyway migration history. In local and production environments, `dovaryn_migrator` owns this schema and its managed objects. The runtime role receives `USAGE` but not `CREATE`. The test profile uses `dovaryn_tester` as the schema and database owner.
+- `dovaryn_core` contains the application tables, sequences, and functions. In local and production environments, `dovaryn_migrator` owns this schema and its managed objects. The runtime role receives `USAGE` but not `CREATE`. The test profile uses `dovaryn_tester` as the schema and database owner.
+- `flyway` contains the `flyway_schema_history` metadata table. In local and production environments, `dovaryn_migrator` owns this schema and its history table and retains `USAGE` and `CREATE`. Neither `dovaryn_api` nor `PUBLIC` receives `USAGE` or `CREATE`.
 - `dovaryn_admin` contains narrowly scoped administrative functions used to finalize database privileges. It is owned by the PostgreSQL administrator who runs the bootstrap script. The migration role receives `USAGE` and permission to execute the designated helper function, but cannot create objects in this schema. The runtime role and `PUBLIC` receive neither `USAGE` nor `CREATE`; the privilege callback verifies this on every run.
 
 ### Database Roles
 
 The local and production environments use separate PostgreSQL login roles:
 
-- `dovaryn_api` is the runtime role used by the Spring Boot application datasource. It must not own application schema objects, create objects in either `public` or `dovaryn_core`, access `dovaryn_admin`, or read Flyway migration metadata.
-- `dovaryn_migrator` is the migration role used by the Flyway Maven Plugin. It applies migrations and owns the application objects and `flyway_schema_history` in `dovaryn_core`. It retains `USAGE` and `CREATE` on that schema.
-- `dovaryn_tester` is the dedicated test database role used by both the application datasource and Spring Boot-managed Flyway in the test profile. It owns the test database and test schema and has the permissions required to manage integration-test fixtures.
+- `dovaryn_api` is the runtime role used by the Spring Boot application datasource. It must not own application schema objects, create objects in `public`, `dovaryn_core`, or `flyway`, access `flyway` or `dovaryn_admin`, or read Flyway migration metadata.
+- `dovaryn_migrator` is the migration role used by the Flyway Maven Plugin. It applies migrations, owns the application objects in `dovaryn_core`, and owns `flyway_schema_history` in the dedicated `flyway` schema. It retains `USAGE` and `CREATE` on both managed schemas.
+- `dovaryn_tester` is the dedicated test database role used by both the application datasource and Spring Boot-managed Flyway in the test profile. It owns the test database and the schemas managed by Flyway in the test environment and has the permissions required to manage integration-test fixtures.
 
 The `scripts/db/bootstrap-roles.sql` script provisions or hardens the roles and schemas. For existing installations, it renames `banking_app` to `dovaryn_api` and `banking_migrator` to `dovaryn_migrator` when the new role names are not already present. Role renaming preserves PostgreSQL ownership and grants. If both names of a pair exist, the script aborts rather than attempting to merge their privileges.
 
 Passwords are configured separately and are never stored in the bootstrap script.
 
-The bootstrap provisions `dovaryn_core` and `dovaryn_admin`, configures their ownership and schema privileges, and prevents the runtime role and `PUBLIC` from creating objects in `public`. It temporarily grants `CREATE` on `public` to `dovaryn_migrator` when V35 has not yet been applied, allowing the historical migrations to execute. If V35 is already recorded as successful, the bootstrap keeps that privilege revoked.
+The bootstrap provisions `dovaryn_core`, `flyway`, and `dovaryn_admin`, configures their ownership and schema privileges, and prevents the runtime role and `PUBLIC` from creating objects in `public` or accessing the Flyway metadata schema. It temporarily grants `CREATE` on `public` to `dovaryn_migrator` when V35 has not yet been applied, allowing the historical migrations to execute. If V35 is already recorded as successful, the bootstrap keeps that privilege revoked.
 
 ### Runtime Privilege Policy
 
@@ -180,7 +182,7 @@ The callback is configured in the Flyway Maven Plugin through `callbackLocations
 The callback is the single source of truth for the runtime role's object privileges. It runs as one `DO` block, so there is no window in which `dovaryn_api` has lost its grants but not yet received them. Before changing any privilege, it validates the following invariants and fails the migration operation if any of them does not hold:
 
 - Flyway is connected as `dovaryn_migrator`, and that role exists.
-- The Flyway history table exists in `dovaryn_core` and records a successful V35. This check runs first, so a pre-V35 database fails with a descriptive message instead of `relation does not exist`.
+- The Flyway history table exists in `flyway` and records a successful V35. This check runs first, so a pre-V35 database fails with a descriptive message instead of `relation does not exist`.
 - `dovaryn_core.next_employee_id()` is owned by `dovaryn_migrator`, is `SECURITY DEFINER`, and has `search_path = pg_catalog, pg_temp`.
 - The `dovaryn_core` schema and every table, sequence, view, and function in it are owned by `dovaryn_migrator`. `REVOKE` and `ALTER DEFAULT PRIVILEGES` only take effect on objects the migrator owns; otherwise PostgreSQL emits a warning and silently keeps stale privileges. This also detects legacy objects that `transfer-existing-ownership.sql` did not transfer, and extension objects installed in the schema.
 - `dovaryn_admin.revoke_migrator_create_on_public()` is owned by the owner of `dovaryn_admin` (not the migrator), is `SECURITY DEFINER` with a pinned `search_path`, is executable by `dovaryn_migrator`, and is executable neither by `dovaryn_api` nor by `PUBLIC`. In addition, `dovaryn_migrator` must have `USAGE` on `dovaryn_admin`, while neither `dovaryn_api` nor `PUBLIC` may have `USAGE` or `CREATE` on it.
@@ -200,7 +202,7 @@ This administrative helper:
 - Is owned by the PostgreSQL administrator who provisions it.
 - Uses `SECURITY DEFINER` with a pinned `search_path` (`pg_catalog, pg_temp`).
 - Accepts calls only when `session_user` is `dovaryn_migrator`.
-- Verifies that Flyway history exists in `dovaryn_core` and records a successful V35.
+- Verifies that `flyway.flyway_schema_history` is an ordinary table and records a successful V35.
 - Revokes `CREATE` on `public` from `dovaryn_migrator`.
 - Checks that the migration role no longer has effective `CREATE` privileges on `public`.
 
@@ -210,7 +212,7 @@ The callback is executed as part of the Flyway migration operation, not during s
 
 ### Existing Database Upgrades
 
-For upgrades of an **existing database at V19 or later**, first take a database backup and verify that it can be restored.
+For upgrades of an **existing database at V19 through V34**, first take a database backup and verify that it can be restored.
 
 Keep all application instances stopped during the database transition.
 
@@ -218,7 +220,9 @@ Then run the following scripts as a PostgreSQL administrator, in this order:
 
 1. `scripts/db/bootstrap-roles.sql` provisions or renames the roles and creates the required schemas.
 2. `scripts/db/transfer-existing-ownership.sql` transfers ownership of existing application tables, sequences, Flyway history, and applicable application and trigger functions to `dovaryn_migrator`.
-3. `scripts/db/prepare-existing-schema.sql` moves only `flyway_schema_history` from `public` to `dovaryn_core`.
+3. `scripts/db/prepare-existing-schema.sql` moves `flyway_schema_history` from its legacy location into the dedicated `flyway` schema.
+
+These preparation steps apply only to databases that have not yet successfully applied V35. For databases at V35 or later, see [Databases Already at V35 or Later](#databases-already-at-v35-or-later).
 
 After these steps, execute the Flyway Maven Plugin from the release workspace containing the corresponding `pom.xml` and `database/` directory. Set `FLYWAY_URL`, `FLYWAY_USER`, and `FLYWAY_PASSWORD` to the target database connection and `dovaryn_migrator` credentials.
 
@@ -244,15 +248,29 @@ Flyway applies V35, which moves the application objects into `dovaryn_core`. Dur
 
 Do not start the new API version until the migration command and callback have completed successfully and the post-migration checks have passed. Start the API using the `dovaryn_api` runtime credentials; migration credentials are not required by the application.
 
-`transfer-existing-ownership.sql` supports databases at V19 or later, including databases where later migrations have already been applied. Objects introduced by later migrations are transferred when present. The script changes ownership only; it does not recreate tables or modify application data.
+`transfer-existing-ownership.sql` supports databases from V19 through V34. Objects introduced by later migrations in that range are transferred when present. The script changes ownership only; it does not recreate tables or modify application data.
 
-`prepare-existing-schema.sql` requires a successful V19 migration, rejects conflicting history tables in both schemas, and prevents execution after V35. It moves only the Flyway history table; V35 is responsible for moving the application objects.
+`prepare-existing-schema.sql` requires a successful V19 migration, rejects multiple history tables across `public`, `dovaryn_core`, and `flyway`, and prevents execution after V35. It moves only the Flyway history table; V35 is responsible for moving the application objects.
 
-Fresh databases do not require the ownership-transfer or schema-preparation scripts. The bootstrap provisions the required roles and schemas, and the Flyway Maven Plugin creates the migration history in `dovaryn_core`.
+Fresh databases do not require the ownership-transfer or schema-preparation scripts. The bootstrap provisions the required roles and schemas, and the Flyway Maven Plugin creates the migration history in `flyway`.
+
+#### Databases Already at V35 or Later
+
+These databases keep their Flyway history in `dovaryn_core` and must relocate it before the next migration:
+
+1. Take a database backup and verify that it can be restored.
+2. Stop all application instances and Flyway processes.
+3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`.
+4. As a PostgreSQL superuser, run `scripts/db/move-flyway-history-to-metadata-schema.sql`.
+5. Run `flyway:info`, `flyway:validate`, and `flyway:migrate` as `dovaryn_migrator`.
+
+The relocation script moves the existing table without rewriting its rows and is safe to run again. It also revokes, for objects later created by `dovaryn_migrator`, the default `EXECUTE` privilege on functions.
+
+The script refuses to run against `dovaryn_test` and `dovaryn_privilege_test`. Persistent test databases that still keep their history in `dovaryn_core` must be dropped and recreated.
 
 ### Runtime Table Privileges
 
-The following privileges apply to objects in `dovaryn_core`:
+The following privileges apply to application tables in `dovaryn_core`. Flyway metadata is stored separately in `flyway.flyway_schema_history` and is not accessible to the runtime role.
 
 | Table                              | SELECT | INSERT | UPDATE                                                                                       | DELETE |
 | ---------------------------------- | :----: | :----: | -------------------------------------------------------------------------------------------- | :----: |
@@ -263,7 +281,6 @@ The following privileges apply to objects in `dovaryn_core`:
 | `audit_events`                     | Yes    | Yes    | No                                                                                           | No     |
 | `checking_accounts`                | Yes    | Yes    | No                                                                                           | No     |
 | `clients`                          | Yes    | Yes    | `name`, `email`, `phone_number`                                                              | No     |
-| `flyway_schema_history`            | No     | No     | No                                                                                           | No     |
 | `savings_accounts`                 | Yes    | Yes    | `last_yield_date`, `last_yield_processed_date`                                               | No     |
 | `transaction_idempotency_requests` | Yes    | Yes    | Yes                                                                                          | Yes    |
 | `transactions`                     | Yes    | Yes    | No                                                                                           | No     |
