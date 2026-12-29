@@ -112,4 +112,48 @@
         <cve>CVE-2026-140391</cve>
     </suppress>
 
+    <suppress until="2027-01-31Z">
+        <notes><![CDATA[
+            Temporary, narrowly scoped suppression for CVE-2026-142242
+            detected in JJWT 0.13.0 (jjwt-impl).
+
+            This is a confirmed vulnerability in JJWT, involving
+            unbounded decompression of highly compressed JWE payloads,
+            potentially causing memory exhaustion and denial of service.
+
+            The Dovaryn application exclusively uses signed JWTs (JWS)
+            for authentication. Its JwtService configures signature
+            verification through verifyWith(signingKey) and parses
+            tokens exclusively through parseSignedClaims().
+
+            The application does not configure JWE decryption keys,
+            does not implement JWE decryption, and does not accept
+            encrypted JWTs through its authentication service.
+
+            Additionally, the JWT parser explicitly clears the
+            registered compression algorithms to prevent compressed
+            JWT payload processing.
+
+            This application-level exposure assessment does not
+            eliminate the underlying vulnerability in jjwt-impl.
+            The dependency remains vulnerable and must be upgraded
+            as soon as a corrected upstream release becomes available.
+
+            This is a temporary risk-acceptance exception, not a
+            false-positive classification or a vulnerability fix.
+            The suppression is restricted to jjwt-impl 0.13.0
+            and CVE-2026-142242.
+
+            Advisory:
+            https://www.cve.org/CVERecord?id=2026-142242
+
+            Re-evaluate before 2027-01-31. Remove this suppression
+            after adopting a corrected JJWT release and verify that
+            Dependency-Check no longer reports the vulnerability
+            without suppression.
+        ]]></notes>
+        <packageUrl>pkg:maven/io.jsonwebtoken/jjwt-impl@0.13.0</packageUrl>
+        <cve>CVE-2026-142242</cve>
+    </suppress>
+
 </suppressions>
