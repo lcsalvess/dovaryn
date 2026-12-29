@@ -1,31 +1,97 @@
 groups:
   - name: dovaryn
     rules:
+      # ==========================================
+      # BALANCE RECONCILIATION
+      # ==========================================
+
       - alert: BalanceDiscrepancy
         expr: balance_reconciliation_last_successful_run_affected_accounts{application="dovaryn"} > 0
+        # Preserve the alert briefly while startup reconciliation runs.
+        keep_firing_for: 15m
         labels:
           severity: critical
         annotations:
           summary: Balance reconciliation found inconsistent accounts.
 
+      - alert: BalanceReconciliationFailed
+        expr: increase(balance_reconciliation_runs_total{application="dovaryn",outcome="failure"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Balance reconciliation execution failed.
+
       - alert: ReconciliationStale
-        # 26 hours without a recorded successful run.
+        # 26 hours without a successful reconciliation.
+        # A zero timestamp means that no successful run has been recorded yet.
         expr: |
-          (
-            time() -
-            balance_reconciliation_last_successful_run_timestamp_seconds{
-              application="dovaryn"
-            }
-          ) > 93600
-          and
+          time() -
           balance_reconciliation_last_successful_run_timestamp_seconds{
             application="dovaryn"
-          } > 0
+          } > 93600
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: No successful balance reconciliation in the last 26 hours.
+
+      # ==========================================
+      # DAILY YIELD
+      # ==========================================
+
+      - alert: YieldProcessingCompletedWithFailures
+        expr: increase(yield_processing_runs_total{application="dovaryn",outcome="completed_with_failures"}[26h]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Daily yield processing completed with failures.
+
+      - alert: YieldProcessingAborted
+        expr: increase(yield_processing_runs_total{application="dovaryn",outcome="aborted"}[26h]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Daily yield processing was aborted.
+
+      - alert: YieldProcessingStale
+        # 26 hours without a fully successful daily yield run.
+        expr: |
+          time() -
+          yield_processing_last_successful_run_timestamp_seconds{
+            application="dovaryn"
+          } > 93600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: No successful daily yield processing run in the last 26 hours.
+
+      # ==========================================
+      # CLEANUP JOBS
+      # ==========================================
+
+      - alert: IdempotencyCleanupFailed
+        expr: increase(idempotency_cleanup_runs_total{application="dovaryn",outcome="failure"}[26h]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Transaction idempotency cleanup failed.
+
+      - alert: AuditSnapshotCleanupFailed
+        expr: increase(audit_snapshot_cleanup_runs_total{application="dovaryn",outcome="failure"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Audit snapshot cleanup failed.
+
+      # ==========================================
+      # AUDIT
+      # ==========================================
 
       - alert: AuditWriteFailures
         expr: increase(audit_detached_write_failures_total{application="dovaryn"}[5m]) > 0
@@ -33,6 +99,10 @@ groups:
           severity: warning
         annotations:
           summary: Security audit events are failing to be written.
+
+      # ==========================================
+      # APPLICATION AVAILABILITY
+      # ==========================================
 
       - alert: ApiDown
         expr: up{job="dovaryn"} == 0
