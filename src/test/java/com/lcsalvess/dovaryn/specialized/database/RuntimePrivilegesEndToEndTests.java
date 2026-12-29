@@ -72,10 +72,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * It only overrides a possibly inherited {@code SPRING_PROFILES_ACTIVE=test}
  * environment setting and keeps {@code @Profile("!test")} components active.
  *
+ * <p>Flyway stores its migration metadata in the dedicated {@code flyway}
+ * schema, while application objects remain in {@code dovaryn_core}.
+ *
  * <p>The Flyway {@code afterMigrate} callback also finalizes the migration
  * role's legacy schema privileges through a restricted administrative helper.
  * After V35, {@code dovaryn_migrator} must retain CREATE on
- * {@code dovaryn_core} but must not have CREATE on {@code public}.
+ * {@code dovaryn_core} and USAGE and CREATE on {@code flyway}, but must not
+ * have CREATE on {@code public}. The runtime role must not access
+ * {@code flyway} or {@code dovaryn_admin}.
  *
  * <p>The runtime role does not have DELETE privileges, so data created here
  * remains in the database. Identifiers are unique per execution. Use a
@@ -93,6 +98,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 class RuntimePrivilegesEndToEndTests {
 
   private static final String CORE_SCHEMA = "dovaryn_core";
+
+  private static final String FLYWAY_SCHEMA = "flyway";
+
   private static final String ADMIN_SCHEMA = "dovaryn_admin";
 
   private static final BigDecimal INITIAL_SAVINGS_BALANCE =
@@ -128,7 +136,7 @@ class RuntimePrivilegesEndToEndTests {
     );
     registry.add(
         "spring.flyway.default-schema",
-        () -> CORE_SCHEMA
+        () -> FLYWAY_SCHEMA
     );
     registry.add(
         "spring.flyway.user",
@@ -223,19 +231,43 @@ class RuntimePrivilegesEndToEndTests {
     String migratorUser = requiredEnv("PRIVILEGE_TEST_MIGRATOR_USER");
     String appUser = requiredEnv("PRIVILEGE_TEST_APP_USER");
 
-    boolean migratorCanCreateCore = hasSchemaPrivilege(
+    final boolean migratorCanCreateCore = hasSchemaPrivilege(
         migratorUser,
         CORE_SCHEMA,
         "CREATE"
     );
 
-    boolean migratorCanCreatePublic = hasSchemaPrivilege(
+    final boolean migratorCanUseFlyway = hasSchemaPrivilege(
+        migratorUser,
+        FLYWAY_SCHEMA,
+        "USAGE"
+    );
+
+    final boolean migratorCanCreateFlyway = hasSchemaPrivilege(
+        migratorUser,
+        FLYWAY_SCHEMA,
+        "CREATE"
+    );
+
+    final boolean migratorCanCreatePublic = hasSchemaPrivilege(
         migratorUser,
         "public",
         "CREATE"
     );
 
-    boolean runtimeCanAccessAdminSchema = hasSchemaPrivilege(
+    final boolean runtimeCanAccessFlywaySchema = hasSchemaPrivilege(
+        appUser,
+        FLYWAY_SCHEMA,
+        "USAGE"
+    );
+
+    final boolean runtimeCanCreateFlywaySchema = hasSchemaPrivilege(
+        appUser,
+        FLYWAY_SCHEMA,
+        "CREATE"
+    );
+
+    final boolean runtimeCanAccessAdminSchema = hasSchemaPrivilege(
         appUser,
         ADMIN_SCHEMA,
         "USAGE"
@@ -246,9 +278,29 @@ class RuntimePrivilegesEndToEndTests {
         "Migrator must retain CREATE on " + CORE_SCHEMA + "."
     );
 
+    assertTrue(
+        migratorCanUseFlyway,
+        "Migrator must retain USAGE on " + FLYWAY_SCHEMA + "."
+    );
+
+    assertTrue(
+        migratorCanCreateFlyway,
+        "Migrator must retain CREATE on " + FLYWAY_SCHEMA + "."
+    );
+
     assertFalse(
         migratorCanCreatePublic,
         "Migrator must not retain CREATE on public."
+    );
+
+    assertFalse(
+        runtimeCanAccessFlywaySchema,
+        "Runtime role must not have USAGE on " + FLYWAY_SCHEMA + "."
+    );
+
+    assertFalse(
+        runtimeCanCreateFlywaySchema,
+        "Runtime role must not have CREATE on " + FLYWAY_SCHEMA + "."
     );
 
     assertFalse(

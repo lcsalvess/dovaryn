@@ -252,7 +252,12 @@
                 <version>${flyway.version}</version>
 
                 <configuration>
-                    <defaultSchema>dovaryn_core</defaultSchema>
+                    <defaultSchema>flyway</defaultSchema>
+
+                    <schemas>
+                        <schema>flyway</schema>
+                        <schema>dovaryn_core</schema>
+                    </schemas>
 
                     <locations>
                         <location>filesystem:database/migration</location>

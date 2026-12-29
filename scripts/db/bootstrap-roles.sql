@@ -112,6 +112,23 @@ REVOKE CREATE ON SCHEMA dovaryn_core
 GRANT USAGE, CREATE ON SCHEMA dovaryn_core
     TO dovaryn_migrator;
 
+-- ============================================================
+-- Dedicated Flyway metadata schema
+-- ============================================================
+
+CREATE SCHEMA IF NOT EXISTS flyway
+    AUTHORIZATION dovaryn_migrator;
+
+ALTER SCHEMA flyway
+    OWNER TO dovaryn_migrator;
+
+-- Migration metadata must not be accessible to the runtime role or PUBLIC.
+REVOKE ALL ON SCHEMA flyway
+    FROM PUBLIC, dovaryn_api;
+
+-- Only the migration role manages Flyway metadata.
+GRANT USAGE, CREATE ON SCHEMA flyway
+    TO dovaryn_migrator;
 
 -- ============================================================
 -- Restricted administrative privilege helper
@@ -152,14 +169,26 @@ BEGIN
             'This function can only be invoked by dovaryn_migrator.';
     END IF;
 
-    -- Do not close legacy schema access before V35.
-    IF to_regclass('dovaryn_core.flyway_schema_history') IS NULL THEN
+    IF pg_catalog.to_regclass('flyway.flyway_schema_history') IS NULL THEN
         RAISE EXCEPTION
-            'Flyway history was not found in dovaryn_core.';
+            'Flyway history was not found in flyway.';
+    END IF;
+
+    -- The migrator controls this relation and this function runs with
+    -- administrator privileges: lock it, then make sure it is a plain table,
+    -- so that reading it cannot execute migrator-defined code.
+    LOCK TABLE flyway.flyway_schema_history IN ACCESS SHARE MODE;
+
+    IF NOT EXISTS (SELECT 1
+                   FROM pg_catalog.pg_class
+                   WHERE oid = pg_catalog.to_regclass('flyway.flyway_schema_history')
+                     AND relkind = 'r') THEN
+        RAISE EXCEPTION
+            'flyway.flyway_schema_history must be an ordinary table.';
     END IF;
 
     IF NOT EXISTS (SELECT 1
-                   FROM dovaryn_core.flyway_schema_history
+                   FROM flyway.flyway_schema_history
                    WHERE version = '35'
                      AND success) THEN
         RAISE EXCEPTION
@@ -208,22 +237,66 @@ COMMIT;
 --
 -- After V35, the afterMigrate callback automatically revokes
 -- the migrator's temporary CREATE privilege on public.
--- Rerunning this script remains safe and enforces the final
--- privilege state when executed by a database administrator.
+--
+-- The Flyway history table may currently reside in:
+--   - flyway: new metadata schema;
+--   - dovaryn_core: current dedicated application schema;
+--   - public: legacy location.
+--
+-- Multiple history tables indicate an inconsistent database state
+-- and must be reconciled manually.
 
 DO
 $$
     DECLARE
+        history_schema      TEXT;
+        history_count       BIGINT;
         migration_completed BOOLEAN := FALSE;
     BEGIN
-        IF to_regclass('dovaryn_core.flyway_schema_history') IS NOT NULL THEN
-            EXECUTE
-                'SELECT EXISTS (
-                    SELECT 1
-                    FROM dovaryn_core.flyway_schema_history
-                    WHERE version = ''35''
-                      AND success
-                )'
+        -- Locate the single authoritative Flyway history table.
+        SELECT count(*), min(schema_name)
+        INTO history_count, history_schema
+        FROM (VALUES ('flyway'),
+                     ('dovaryn_core'),
+                     ('public')) AS candidates(schema_name)
+        WHERE to_regclass(
+                      format(
+                              '%I.flyway_schema_history',
+                              schema_name
+                      )
+              ) IS NOT NULL;
+
+        IF history_count > 1 THEN
+            RAISE EXCEPTION
+                'Multiple Flyway history tables were found. Manual reconciliation is required.';
+        END IF;
+
+        IF history_count = 1 THEN
+            -- Never read a migrator-controlled view or foreign table as administrator.
+            EXECUTE format(
+                    'LOCK TABLE %I.flyway_schema_history IN ACCESS SHARE MODE',
+                    history_schema
+                    );
+
+            IF NOT EXISTS (SELECT 1
+                           FROM pg_catalog.pg_class
+                           WHERE oid = to_regclass(format('%I.flyway_schema_history', history_schema))
+                             AND relkind = 'r') THEN
+                RAISE EXCEPTION
+                    'Flyway history in schema % must be an ordinary table.',
+                    history_schema;
+            END IF;
+
+            EXECUTE format(
+                    'SELECT EXISTS (
+                        SELECT 1
+                        FROM %I.flyway_schema_history
+                        WHERE version = %L
+                          AND success
+                    )',
+                    history_schema,
+                    '35'
+                    )
                 INTO migration_completed;
         END IF;
 

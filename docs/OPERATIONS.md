@@ -107,17 +107,18 @@ The application uses PostgreSQL with a dedicated application schema and separate
 
 | Schema          | Purpose                                                                                    | Access                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `dovaryn_core`  | Application tables, sequences, functions, and Flyway schema history                        | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
+| `dovaryn_core`  | Application tables, sequences, and functions                                               | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
+| `flyway`        | Flyway migration history (`flyway_schema_history`)                                         | Owned by `dovaryn_migrator`; no access for `dovaryn_api` or `PUBLIC`                                             |
 | `public`        | Retained for compatibility with historical migrations V1–V34                               | Not used for new application objects; runtime and public roles must not have `CREATE` privileges                 |
 | `dovaryn_admin` | Restricted administrative helper functions used during database provisioning and migration | Not accessible to the runtime role; only the required migration access is granted                                |
 
 The database roles have separate responsibilities:
 
-| Role               | Responsibility                                                                                                                |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `dovaryn_api`      | Runtime database access. Receives only the table, column, sequence, and function privileges required by the application.      |
-| `dovaryn_migrator` | Executes Flyway migrations and owns application objects in `dovaryn_core`. It is not used by application runtime connections. |
-| `dovaryn_tester`   | Isolated test database access. Owns the test database and test schema and is used by the test profile.                        |
+| Role               | Responsibility                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `dovaryn_api`      | Runtime database access. Receives only the table, column, sequence, and function privileges required by the application.       |
+| `dovaryn_migrator` | Executes Flyway migrations and owns application objects and Flyway history. It is not used by application runtime connections. |
+| `dovaryn_tester`   | Isolated test database access. Owns the test database and test schemas and is used by the test profile.                        |
 
 The runtime role must never own application objects or receive schema creation privileges. The migration role must not be used as the application's datasource credential.
 
@@ -137,7 +138,7 @@ The plugin:
 
 - Loads versioned migrations from `filesystem:database/migration`.
 - Loads SQL callbacks from `filesystem:database/migration` and `filesystem:database/callback`.
-- Uses `dovaryn_core` as the default schema.
+- Uses `flyway` as the default schema and manages `flyway` and `dovaryn_core`.
 - Disables the `clean` operation.
 - Receives its database connection settings through `FLYWAY_URL`, `FLYWAY_USER`, and `FLYWAY_PASSWORD`.
 
@@ -201,7 +202,7 @@ Upgrading an existing database from the legacy `public` schema layout to the ded
 
 - Schedule a maintenance window.
 - Stop all application instances and scheduled application workloads that could modify the database.
-- Confirm that the existing database has a successful Flyway migration history through at least V19.
+- Confirm that the existing database has a successful Flyway migration history from V19 through V34. For databases at V35 or later, see [Databases Already at V35 or Later](#databases-already-at-v35-or-later).
 - Create a database backup and verify that it can be inspected and restored.
 - Confirm that the database administrator performing the upgrade has the authority required to create and alter roles, schemas, privileges, and object ownership.
 
@@ -242,7 +243,7 @@ The scripts perform different operations:
 
 - `bootstrap-roles.sql` provisions or updates the dedicated roles and schemas. It also establishes the temporary migration privileges required to complete the transition.
 - `transfer-existing-ownership.sql` transfers ownership of the legacy application objects and Flyway history to `dovaryn_migrator`. It does not copy or modify application data.
-- `prepare-existing-schema.sql` moves the existing Flyway history table into `dovaryn_core`, allowing Flyway to continue using the dedicated schema.
+- `prepare-existing-schema.sql` moves the existing Flyway history table into the dedicated `flyway` schema.
 
 After all three scripts complete successfully, execute the migration sequence using the Flyway Maven Plugin from the release workspace containing the corresponding `pom.xml` and `database/` directory.
 
@@ -284,6 +285,30 @@ Do not manually move application tables, sequences, functions, or Flyway history
 
 > [!WARNING]
 > These upgrade scripts are for existing application databases. They must not be run against `dovaryn_test` or `dovaryn_privilege_test`.
+
+### Databases Already at V35 or Later
+
+Databases that still keep their Flyway history in `dovaryn_core` must relocate it before the next migration. Stop all application instances and Flyway processes, create and verify a backup, and then run the following as a PostgreSQL superuser:
+
+```powershell
+$Database = "dovaryn_local"
+
+psql -X -v ON_ERROR_STOP=1 -d $Database `
+    -f scripts/db/bootstrap-roles.sql
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Database role and schema bootstrap failed."
+}
+
+psql -X -v ON_ERROR_STOP=1 -d $Database `
+    -f scripts/db/move-flyway-history-to-metadata-schema.sql
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Flyway history relocation failed."
+}
+```
+
+Then run `flyway:info`, `flyway:validate`, and `flyway:migrate` as `dovaryn_migrator`.
 
 ### Fresh Database Provisioning
 
@@ -342,33 +367,23 @@ SELECT
     version,
     description,
     success
-FROM dovaryn_core.flyway_schema_history
+FROM flyway.flyway_schema_history
 ORDER BY installed_rank DESC
 LIMIT 5;
 ```
 
-Verify that the runtime role cannot create objects in the application or legacy schema and that the migration role no longer has temporary `CREATE` access to `public`:
+Verify that the runtime role cannot access the Flyway schema or create objects in the application or legacy schema, and that the migration role no longer has temporary `CREATE` access to `public`:
 
 ```sql
 SELECT
-    has_schema_privilege(
-            'dovaryn_api',
-            'dovaryn_core',
-            'CREATE'
-    ) AS api_can_create_in_core,
-    has_schema_privilege(
-            'dovaryn_api',
-            'public',
-            'CREATE'
-    ) AS api_can_create_in_public,
-    has_schema_privilege(
-            'dovaryn_migrator',
-            'public',
-            'CREATE'
-    ) AS migrator_can_create_in_public;
+    has_schema_privilege('dovaryn_api', 'flyway', 'USAGE') AS api_can_use_flyway,
+    has_schema_privilege('dovaryn_api', 'flyway', 'CREATE') AS api_can_create_in_flyway,
+    has_schema_privilege('dovaryn_api', 'dovaryn_core', 'CREATE') AS api_can_create_in_core,
+    has_schema_privilege('dovaryn_api', 'public', 'CREATE') AS api_can_create_in_public,
+    has_schema_privilege('dovaryn_migrator', 'public', 'CREATE') AS migrator_can_create_in_public;
 ```
 
-All three results must be `false` after V35 and its privilege callback have completed successfully.
+All five results must be `false` after V35 and its privilege callback have completed successfully.
 
 Verify the intended runtime function privileges:
 
@@ -438,7 +453,7 @@ The query must return exactly one row: username `system_migration`, e-mail `syst
 Also verify that:
 
 - Application tables, sequences, and functions are located in `dovaryn_core`.
-- Flyway history is located in `dovaryn_core`.
+- Flyway history is located only in `flyway.flyway_schema_history`.
 - The migration role owns the application objects.
 - The runtime role has only its intended application privileges.
 - The runtime role and `PUBLIC` cannot use or create objects in the restricted administrative schema.
