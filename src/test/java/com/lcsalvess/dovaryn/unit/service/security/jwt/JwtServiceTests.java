@@ -436,6 +436,25 @@ class JwtServiceTests {
     }
 
     @Test
+    @DisplayName("Should reject a signed token with a compression header")
+    void shouldRejectCompressedSignedToken() {
+      String token = Jwts.builder()
+          .subject(user.getUsername())
+          .issuer(ISSUER)
+          .issuedAt(Date.from(Instant.now()))
+          .expiration(inOneHour())
+          .claim("tv", 0)
+          .compressWith(Jwts.ZIP.DEF)
+          .signWith(key(SECRET))
+          .compact();
+
+      assertThrows(
+          UnsupportedJwtException.class,
+          () -> jwtService.parse(token)
+      );
+    }
+
+    @Test
     @DisplayName("Should reject a token with an invalid tv claim")
     void shouldRejectTokenWithInvalidVersionClaim() {
       String token = Jwts.builder()

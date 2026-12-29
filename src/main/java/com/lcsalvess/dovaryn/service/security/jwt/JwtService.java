@@ -43,7 +43,7 @@ public class JwtService {
    * <p>Validates the signing key before initializing the service.
    *
    * @param jwtProperties the JWT configuration properties
-   * @param clock the clock used for token timestamps and expiration validation
+   * @param clock         the clock used for token timestamps and expiration validation
    * @return the configured JWT service
    * @throws IllegalStateException if the signing key is missing or invalid
    */
@@ -76,6 +76,9 @@ public class JwtService {
         .verifyWith(signingKey)
         .requireIssuer(issuer)
         .clock(() -> Date.from(clock.instant()))
+        .zip()
+        .clear()
+        .and()
         .build();
   }
 
@@ -141,7 +144,7 @@ public class JwtService {
    * @param jwt the JWT to parse and validate
    * @return the validated claims containing the username and token version
    * @throws JwtException if the token is invalid or its token-version claim
-   *     is missing or malformed
+   *                      is missing or malformed
    */
   public JwtClaims parse(String jwt) {
     Claims claims = jwtParser

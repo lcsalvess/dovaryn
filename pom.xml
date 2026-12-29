@@ -530,10 +530,10 @@
                     <ossIndexServerId>sonatype-guide</ossIndexServerId>
                     <ossIndexWarnOnlyOnRemoteErrors>true</ossIndexWarnOnlyOnRemoteErrors>
 
-                    <!-- Suppress verified false positives -->
+                    <!-- Dependency-Check suppression rules -->
                     <suppressionFiles>
                         <suppressionFile>
-                            ${project.basedir}/dependency-check-suppressions.xml
+                            ${project.basedir}/owasp-suppressions.xml
                         </suppressionFile>
                     </suppressionFiles>
 
