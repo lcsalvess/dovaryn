@@ -14,7 +14,7 @@ src/main/java/com/lcsalvess/dovaryn
 ├── bootstrap/              # Application startup and initial administrator creation
 ├── config/                 # Spring configuration and bean declarations
 │   ├── audit/              # Audit recording and web configuration
-│   └── security/           # JWT and HTTP security configuration
+│   └── security/           # JWT, HTTP, and Prometheus scraping security
 ├── context/                # Shared execution context
 │   └── correlation/        # Correlation ID context management
 ├── dto/                    # API data-transfer objects
@@ -84,6 +84,23 @@ The tree above describes production code under `src/main/java`. Tests are organi
 Startup recovery tasks for daily yield processing, transaction idempotency cleanup, and balance reconciliation use the dedicated `startupRecoveryExecutor`. This keeps startup recovery separate from the `applicationTaskExecutor`, which is used for Spring MVC asynchronous request handling.
 
 The `startupRecoveryExecutor` has one worker thread and a queue capacity of two tasks. Recovery tasks are submitted asynchronously after `ApplicationReadyEvent` and are disabled in the `test` profile.
+
+---
+
+## Observability
+
+The API publishes metrics through Micrometer. Prometheus and Grafana are optional external services defined in `compose.yaml`, with their configuration under `monitoring/`. The application does not depend on them to run.
+
+```mermaid
+flowchart LR
+    api["Dovaryn API<br/>/actuator/prometheus"]
+    prometheus["Prometheus<br/>Scraping and alert rules"]
+    grafana["Grafana<br/>Provisioned dashboard"]
+    prometheus -- "HTTP Basic scrape" --> api
+    grafana -- "PromQL queries" --> prometheus
+```
+
+`/actuator/prometheus` is handled by a dedicated Spring Security filter chain, ordered before the application chain and enabled only when `core.security.prometheus.enabled=true`.
 
 ---
 

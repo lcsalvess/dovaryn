@@ -352,19 +352,19 @@ Verify that the runtime role cannot create objects in the application or legacy 
 ```sql
 SELECT
     has_schema_privilege(
-        'dovaryn_api',
-        'dovaryn_core',
-        'CREATE'
+            'dovaryn_api',
+            'dovaryn_core',
+            'CREATE'
     ) AS api_can_create_in_core,
     has_schema_privilege(
-        'dovaryn_api',
-        'public',
-        'CREATE'
+            'dovaryn_api',
+            'public',
+            'CREATE'
     ) AS api_can_create_in_public,
     has_schema_privilege(
-        'dovaryn_migrator',
-        'public',
-        'CREATE'
+            'dovaryn_migrator',
+            'public',
+            'CREATE'
     ) AS migrator_can_create_in_public;
 ```
 
@@ -472,7 +472,8 @@ If the versioned migration completed but the privilege callback failed, do not a
 
 ### Actuator and Probes
 
-- Spring Boot Actuator exposes `health`, `info`, and `metrics`. The `health` and `info` endpoints require an `EMPLOYEE` or `ADMIN` token, while `metrics` requires `ADMIN`. Health details are shown only to authorized users.
+- Spring Boot Actuator exposes `health`, `info`, `metrics`, and `prometheus`. The `health` and `info` endpoints require an `EMPLOYEE` or `ADMIN` token, while `metrics` requires `ADMIN`. Health details are shown only to authorized users.
+- `/actuator/prometheus` accepts only the dedicated scraping credential and only when scraping is enabled. See [Prometheus Metrics Scraping](SECURITY.md#prometheus-metrics-scraping).
 - The liveness (`/actuator/health/liveness`) and readiness (`/actuator/health/readiness`) probes are explicitly enabled and publicly accessible, allowing infrastructure health checks without authentication. They never expose health details. Other `/actuator/health/**` paths remain denied.
 - Readiness becomes `ACCEPTING_TRAFFIC` only after the startup listeners return. Daily yield recovery and transaction idempotency cleanup submit their work to the dedicated `startupRecoveryExecutor`, so neither task blocks application readiness. The executor runs these tasks on a single background thread.
 
@@ -521,3 +522,40 @@ If the versioned migration completed but the privilege callback failed, do not a
 | `balance.reconciliation.last.successful.run.affected.accounts` | Distinct accounts with a balance mismatch or chain break in the most recent successful run. A failed run leaves the value unchanged. Reads `0` until the first successful run after startup, so check the timestamp gauge before trusting it. Any value above zero requires investigation.            |
 | `balance.reconciliation.last.successful.run.timestamp`         | Unix time, in seconds, of the most recent successful run; `0` until the first one after startup. Use it to alert when reconciliation has not completed within the expected interval.                                                                                                                  |
 | `yield.processing.last.successful.run.timestamp`               | Unix time, in seconds, of the most recent daily yield run with `completed` outcome; `0` until the first completed run after startup. Runs with `completed_with_failures` or `aborted` outcomes do not update it. Skipped inactive accounts do not prevent a run from being classified as `completed`. |
+
+### Prometheus and Grafana
+
+Setup is described in [Observability Stack](DEVELOPMENT.md#observability-stack).
+
+| Item                 | Configuration                                                                      |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| Scrape job           | `dovaryn`, `/actuator/prometheus`, every 15 seconds, 10-second timeout             |
+| Rule evaluation      | Every 15 seconds (`monitoring/prometheus/alerts.yml`)                              |
+| Metric retention     | 15 days                                                                            |
+| Grafana data source  | `Prometheus`, provisioned and not editable in the UI                               |
+| Dashboard            | `monitoring/grafana/dashboards/dovaryn-overview.json`, provisioned from repository |
+| Common metric label  | `application="dovaryn"`                                                            |
+| HTTP latency buckets | Histogram enabled for `http.server.requests`                                       |
+
+The dashboard is organized into API (status, traffic, errors, and latency), business and security (reconciliation, audit write failures, rate limiting, and yield runs), and infrastructure (connection pool, CPU, and JVM memory) panels. Change it in the JSON file and commit the change.
+
+In Prometheus, Micrometer names use underscores, counters end in `_total`, and time values carry the `_seconds` suffix. For example, `audit.detached.write.failures` becomes `audit_detached_write_failures_total`.
+
+### Alert Rules
+
+| Alert                 | Condition                                                  | Severity   | First check                                                |
+| --------------------- | ---------------------------------------------------------- | ---------- | ---------------------------------------------------------- |
+| `BalanceDiscrepancy`  | Last successful reconciliation reported affected accounts  | `critical` | Reconciliation logs for the affected account IDs           |
+| `ReconciliationStale` | No successful reconciliation for 26 hours, held for 10 min | `warning`  | Reconciliation failures in the logs                        |
+| `AuditWriteFailures`  | Detached audit write failures increased in the last 5 min  | `warning`  | Database availability                                      |
+| `ApiDown`             | Scrape of the API failing for 2 minutes                    | `critical` | API process, scraping configuration, and scrape credential |
+
+No Alertmanager is configured: alerts are visible in the Prometheus UI and send no notifications.
+
+### Monitoring Limitations
+
+- Counters and gauges are held in memory and reset when the API restarts.
+- `increase()` and `rate()` measure changes between samples. An event counted before the first scrape, such as the yield recovery run at startup, does not appear in them. Query the counter itself to see it.
+- `ReconciliationStale` ignores a timestamp of `0`, so it does not fire while no reconciliation has succeeded since startup.
+- There is no alert for daily yield processing or for failed reconciliation runs.
+- The yield runs panel adds all outcomes together. Query `yield_processing_runs_total` by `outcome` to tell failures apart.
