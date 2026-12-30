@@ -63,6 +63,7 @@
         <!-- Quality and test tooling -->
         <error-prone.version>2.54.0</error-prone.version>
         <archunit.version>1.5.1</archunit.version>
+        <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
 
         <!-- Allows Maven Surefire to replace argLine during late configuration. -->
         <argLine/>
@@ -550,6 +551,28 @@
 
                     <failBuildOnCVSS>7.0</failBuildOnCVSS>
                     <failOnError>true</failOnError>
+                </configuration>
+            </plugin>
+
+            <!--
+                Generates the application's CycloneDX SBOM.
+                CI invokes makeAggregateBom explicitly and uploads target/bom.json.
+            -->
+            <plugin>
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
+                <version>${cyclonedx-maven-plugin.version}</version>
+                <configuration>
+                    <projectType>application</projectType>
+                    <schemaVersion>1.6</schemaVersion>
+                    <includeBomSerialNumber>true</includeBomSerialNumber>
+                    <includeCompileScope>true</includeCompileScope>
+                    <includeProvidedScope>true</includeProvidedScope>
+                    <includeRuntimeScope>true</includeRuntimeScope>
+                    <includeSystemScope>true</includeSystemScope>
+                    <includeTestScope>false</includeTestScope>
+                    <includeLicenseText>false</includeLicenseText>
+                    <outputFormat>json</outputFormat>
                 </configuration>
             </plugin>
 
