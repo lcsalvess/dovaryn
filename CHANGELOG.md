@@ -35,17 +35,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `users.password` is now nullable at the database and entity level. Only `SYSTEM` users may have no password, and a missing stored hash is treated as an incorrect current password in the password change flow.
 - Test cleanup removes only `HUMAN` users, preserving the technical `SYSTEM` user.
+- **Breaking:** the application schema is now `core` (V37 renames `dovaryn_core`), and previous application versions cannot run against a migrated database.
+- **Breaking:** Flyway history now lives in a dedicated `flyway` schema, and Flyway no longer creates schemas automatically. Existing databases require manual steps before migrating (see `docs/OPERATIONS.md`).
 
 ### Security
 
 - JWT-based authentication and role-based access control for `ADMIN`, `EMPLOYEE`, and `AUDITOR`.
 - BCrypt password hashing and password complexity validation.
 - JWT revocation after password changes, user deactivation, role changes, and logout.
+- The JWT parser rejects compressed tokens, mitigating decompression-based denial of service.
 - Login rate limiting with temporary blocking and `Retry-After` responses.
 - HMAC-SHA-256 pseudonymization of attempted usernames in failed and blocked login audit events.
 - Database privilege separation between application runtime and Flyway migration roles.
-- Privilege callback invariants: the callback now fails the migration if the `dovaryn_core` schema or its objects are not owned by `dovaryn_migrator`, if `next_employee_id()` or the administrative helper lose `SECURITY DEFINER` or their pinned `search_path`, or if `dovaryn_api` or `PUBLIC` gain `USAGE` or `CREATE` on `dovaryn_admin`.
-- Runtime privileges are reset for every existing object in `dovaryn_core` (including access inherited from `PUBLIC`) before explicit grants are applied, and default privileges are revoked from `PUBLIC` as well as `dovaryn_api`.
+- Flyway metadata is isolated in the `flyway` schema, owned by `dovaryn_migrator` and inaccessible to `dovaryn_api` and `PUBLIC`.
+- Privilege callback invariants: the callback now fails the migration if the `core` schema or its objects are not owned by `dovaryn_migrator`, if `next_employee_id()` or the administrative helper lose `SECURITY DEFINER` or their pinned `search_path`, or if `dovaryn_api` or `PUBLIC` gain `USAGE` or `CREATE` on `dovaryn_admin`.
+- Runtime privileges are reset for every existing object in `core` (including access inherited from `PUBLIC`) before explicit grants are applied, and default privileges are revoked from `PUBLIC` as well as `dovaryn_api`.
 - Hardened `system_migration` technical user (V36): passwordless `SYSTEM` identity with the reserved e-mail `system-migration@internal.invalid`, protected by database constraints that also require the exact canonical username. The identity and reserved-e-mail constraints are translated into `409 Conflict` responses by `DatabaseConstraint` and the data integrity handler, which now uses `Map.ofEntries`.
 - A `BEFORE UPDATE OR DELETE` trigger protects the `system_migration` identity (id, username, e-mail, user type, employee ID, full name, role, and active flag), rejecting unauthorized changes even when multiple identity fields are modified in a single statement. It also prevents deletion of the technical user.
 - Database-level credential policy by user type: `HUMAN` users require a password and `SYSTEM` users must not have one.

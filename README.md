@@ -33,8 +33,8 @@ The project explores software engineering practices through the development of a
 | Spring Scheduling    | —       | Scheduled yield processing, balance reconciliation, and idempotency cleanup    |
 | Spring Boot Actuator | —       | Health, info, metrics, and probes                                              |
 | Micrometer           | —       | Metrics and observability                                                      |
-| Prometheus           | 3.17.0  | Metrics collection and alert rules                                             |
-| Grafana              | 13.4.1  | Metrics dashboards                                                             |
+| Prometheus           | —       | Metrics collection and alert rules                                             |
+| Grafana              | —       | Metrics dashboards                                                             |
 | Docker Compose       | —       | Optional local observability stack                                             |
 | JWT (JJWT)           | —       | Stateless authentication                                                       |
 | BCrypt               | —       | Password hashing                                                               |

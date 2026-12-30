@@ -518,6 +518,19 @@ GRANT EXECUTE
     ON FUNCTION dovaryn_admin.rename_core_schema()
     TO dovaryn_migrator;
 
+-- The rename helper has no use after V37. Drop it so that no unnecessary
+-- SECURITY DEFINER function remains installed.
+DO
+$$
+    BEGIN
+        IF EXISTS (SELECT 1
+                   FROM pg_catalog.pg_namespace
+                   WHERE nspname = 'core') THEN
+            DROP FUNCTION dovaryn_admin.rename_core_schema();
+        END IF;
+    END
+$$;
+
 COMMIT;
 
 -- ============================================================

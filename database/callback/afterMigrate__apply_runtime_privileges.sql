@@ -316,47 +316,53 @@ $$
                 'Administrative helper security configuration is invalid. Check dovaryn_admin ownership, SECURITY DEFINER, search_path, EXECUTE privileges, and USAGE/CREATE on the schema for dovaryn_api and PUBLIC.';
         END IF;
 
-        -- The one-time schema rename helper must remain an administrator-owned,
-        -- SECURITY DEFINER function with a pinned search_path and restricted
-        -- EXECUTE grants. It is not part of the runtime API surface.
+        -- The one-time schema rename helper is only needed until V37 runs.
+        -- bootstrap-roles.sql drops it once the core schema exists, so its
+        -- absence is valid. While it is still installed, it must remain an
+        -- administrator-owned, SECURITY DEFINER function with a pinned
+        -- search_path and restricted EXECUTE grants.
 
-        IF NOT EXISTS (SELECT 1
-                       FROM pg_catalog.pg_proc AS p
-                                JOIN pg_catalog.pg_namespace AS n
-                                     ON n.oid = p.pronamespace
-                       WHERE p.oid = pg_catalog.to_regprocedure(
-                               'dovaryn_admin.rename_core_schema()'
-                                     )
-                         AND p.proowner = n.nspowner
-                         AND p.proowner <> migrator_oid
-                         AND p.prosecdef
-                         AND COALESCE(
-                               p.proconfig @> ARRAY [
-                                   'search_path=pg_catalog, pg_temp'
-                                   ]::TEXT[],
-                               FALSE
-                             )
-                         AND pg_catalog.has_function_privilege(
-                               'dovaryn_migrator',
-                               p.oid,
-                               'EXECUTE'
-                             )
-                         AND NOT pg_catalog.has_function_privilege(
-                               'dovaryn_api',
-                               p.oid,
-                               'EXECUTE'
+        IF pg_catalog.to_regprocedure(
+                'dovaryn_admin.rename_core_schema()'
+           ) IS NOT NULL THEN
+            IF NOT EXISTS (SELECT 1
+                           FROM pg_catalog.pg_proc AS p
+                                    JOIN pg_catalog.pg_namespace AS n
+                                         ON n.oid = p.pronamespace
+                           WHERE p.oid = pg_catalog.to_regprocedure(
+                                   'dovaryn_admin.rename_core_schema()'
+                                         )
+                             AND p.proowner = n.nspowner
+                             AND p.proowner <> migrator_oid
+                             AND p.prosecdef
+                             AND COALESCE(
+                                   p.proconfig @> ARRAY [
+                                       'search_path=pg_catalog, pg_temp'
+                                       ]::TEXT[],
+                                   FALSE
                                  )
-                         AND NOT EXISTS (SELECT 1
-                                         FROM pg_catalog.aclexplode(
-                                                      COALESCE(
-                                                              p.proacl,
-                                                              pg_catalog.acldefault('f', p.proowner)
-                                                      )
-                                              ) AS acl
-                                         WHERE acl.grantee = 0
-                                           AND acl.privilege_type = 'EXECUTE')) THEN
-            RAISE EXCEPTION
-                'Administrative schema rename helper security configuration is invalid.';
+                             AND pg_catalog.has_function_privilege(
+                                   'dovaryn_migrator',
+                                   p.oid,
+                                   'EXECUTE'
+                                 )
+                             AND NOT pg_catalog.has_function_privilege(
+                                   'dovaryn_api',
+                                   p.oid,
+                                   'EXECUTE'
+                                     )
+                             AND NOT EXISTS (SELECT 1
+                                             FROM pg_catalog.aclexplode(
+                                                          COALESCE(
+                                                                  p.proacl,
+                                                                  pg_catalog.acldefault('f', p.proowner)
+                                                          )
+                                                  ) AS acl
+                                             WHERE acl.grantee = 0
+                                               AND acl.privilege_type = 'EXECUTE')) THEN
+                RAISE EXCEPTION
+                    'Administrative schema rename helper security configuration is invalid.';
+            END IF;
         END IF;
 
         -- ============================================================

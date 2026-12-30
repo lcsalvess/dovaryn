@@ -292,7 +292,7 @@ V37 renames `dovaryn_core` to `core`, so previous application versions cannot ru
 
 1. Stop all application instances and Flyway processes.
 2. Create a backup and verify that it can be restored.
-3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`, which installs `dovaryn_admin.rename_core_schema()`. If the database requires another preparation script, follow its section first.
+3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`, which installs `dovaryn_admin.rename_core_schema()`. Then, if the database requires other preparation scripts, run them as described in their sections.
 4. Run `flyway:migrate` as `dovaryn_migrator`.
 5. Start the new application version after the post-migration checks pass.
 
