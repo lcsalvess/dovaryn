@@ -7,7 +7,7 @@
 -- V37 renames dovaryn_core to core. It handles this transition
 -- using explicit schema qualification.
 -- Migrations after V37 must explicitly qualify application objects
--- with core.
+-- with core and audit objects with audit.
 --
 -- Flyway's history table is maintained separately in the flyway schema,
 -- which is intentionally excluded from the search path.

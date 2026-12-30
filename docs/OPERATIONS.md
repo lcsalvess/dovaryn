@@ -88,7 +88,7 @@ In this situation, administrator access must be restored through a controlled da
 3. Identify an existing, trusted human administrator using the `employee_id`, full name, and username. Do not create another administrator or reactivate an account without verifying its ownership.
 4. Connect to PostgreSQL using an authorized administrative database account, not the application's runtime credentials (`dovaryn_api`).
 5. Reactivate only the selected account after confirming that it belongs to a human user with the `ADMIN` role and is currently inactive. Update `core.users`, setting its `active` status and `updated_at`, and increment `token_version` to invalidate previously issued tokens.
-6. Insert a corresponding `USER_REACTIVATED` event into the append-only `core.audit_events` table in the same database transaction. Use `OPERATIONAL_RECOVERY` as the reason and identify the affected user through the internal database ID. Set the actor type to `ANONYMOUS`, with `actor_user_id` and `actor_username` set to `NULL`, because the operation did not originate from an authenticated application user.
+6. Insert a corresponding `USER_REACTIVATED` event into the append-only `audit.audit_events` table in the same database transaction. Use `OPERATIONAL_RECOVERY` as the reason and identify the affected user through the internal database ID. Set the actor type to `ANONYMOUS`, with `actor_user_id` and `actor_username` set to `NULL`, because the operation did not originate from an authenticated application user.
 7. Verify that exactly one user was updated and that the audit event was inserted successfully. Commit the transaction only after these checks succeed; otherwise, roll it back.
 8. Record the database operator, recovery reason, affected employee ID, and change reference in the operational change log.
 9. Restart the application and verify that startup succeeds, readiness is healthy, and the restored administrator can authenticate.
@@ -108,6 +108,7 @@ The application uses PostgreSQL with a dedicated application schema and separate
 | Schema          | Purpose                                                                                    | Access                                                                                                           |
 | --------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
 | `core`          | Application tables, sequences, and functions                                               | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
+| `audit`         | Audit trail and query snapshot tables, sequence, and trigger function                      | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
 | `flyway`        | Flyway migration history (`flyway_schema_history`)                                         | Owned by `dovaryn_migrator`; no access for `dovaryn_api` or `PUBLIC`                                             |
 | `public`        | Retained for compatibility with historical migrations V1–V34                               | Not used for new application objects; runtime and public roles must not have `CREATE` privileges                 |
 | `dovaryn_admin` | Restricted administrative helper functions used during database provisioning and migration | Not accessible to the runtime role; only the required migration access is granted                                |
@@ -122,9 +123,9 @@ The database roles have separate responsibilities:
 
 The runtime role must never own application objects or receive schema creation privileges. The migration role must not be used as the application's datasource credential.
 
-The `public` schema remains in the database to preserve compatibility with the historical migration sequence. Migration V35 moves the application objects into `dovaryn_core`, and V37 renames that schema to `core`. After V37 succeeds, the migration callback uses the restricted administrative helper to revoke the migration role's temporary `CREATE` privilege on `public`.
+The `public` schema remains in the database to preserve compatibility with the historical migration sequence. Migration V35 moves the application objects into `dovaryn_core`, and V37 renames that schema to `core`. V38 then moves the audit objects from `core` into `audit`. After V38 succeeds, the migration callback uses the restricted administrative helper to revoke the migration role's temporary `CREATE` privilege on `public`.
 
-The `afterMigrate` callback first validates ownership of the `core` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. The callback explicitly grants `EXECUTE` on `core.trim_java(TEXT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. This function is required for the runtime database constraints that enforce reserved-identity normalization. Trigger functions, including `protect_system_migration_identity()`, are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
+The `afterMigrate` callback first validates ownership of the `core` and `audit` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. The callback explicitly grants `EXECUTE` on `core.trim_java(TEXT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. This function is required for the runtime database constraints that enforce reserved-identity normalization. Trigger functions, including `protect_system_migration_identity()`, are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
 
 The regular test profile does not execute the production/local privilege callback. Test database permissions are managed independently through `dovaryn_tester`; the dedicated least-privilege tests load the callback explicitly.
 
@@ -275,7 +276,7 @@ export FLYWAY_USER=dovaryn_migrator
 
 For production, set `FLYWAY_URL` to the production JDBC URL and supply the production migration password through the deployment secret configuration. Keep migration credentials separate from the API runtime credentials.
 
-Flyway applies V35, which moves the application objects into `dovaryn_core`, followed by subsequent pending migrations, including V36, which hardens the `system_migration` identity and enforces the credential policy by user type, and V37, which renames `dovaryn_core` to `core`. During the migration operation, the configured `afterMigrate` callback applies the runtime privileges and removes the temporary `CREATE` privilege on `public`.
+Flyway applies V35, which moves the application objects into `dovaryn_core`, followed by subsequent pending migrations, including V36, which hardens the `system_migration` identity and enforces the credential policy by user type, V37, which renames `dovaryn_core` to `core`, and V38, which moves the audit objects into `audit`. During the migration operation, the configured `afterMigrate` callback applies the runtime privileges and removes the temporary `CREATE` privilege on `public`.
 
 Do not start the new API version until the migration command and callback have completed successfully and the post-migration checks have passed.
 
@@ -296,6 +297,16 @@ V37 renames `dovaryn_core` to `core`, so previous application versions cannot ru
 4. Run `flyway:migrate` as `dovaryn_migrator`.
 5. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql` again to remove `dovaryn_admin.rename_core_schema()`.
 6. Start the new application version after the post-migration checks pass.
+
+### Upgrading to V38
+
+V38 moves the audit objects from `core` to `audit`, so previous application versions cannot run against the migrated database. For any existing database:
+
+1. Stop all application instances and Flyway processes.
+2. Create a backup and verify that it can be restored.
+3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`, which provisions the `audit` schema.
+4. Run `flyway:migrate` as `dovaryn_migrator`.
+5. Start the new application version after the post-migration checks pass.
 
 ### Databases Already at V35 or Later
 
@@ -391,11 +402,12 @@ SELECT
     has_schema_privilege('dovaryn_api', 'flyway', 'USAGE') AS api_can_use_flyway,
     has_schema_privilege('dovaryn_api', 'flyway', 'CREATE') AS api_can_create_in_flyway,
     has_schema_privilege('dovaryn_api', 'core', 'CREATE') AS api_can_create_in_core,
+    has_schema_privilege('dovaryn_api', 'audit', 'CREATE') AS api_can_create_in_audit,
     has_schema_privilege('dovaryn_api', 'public', 'CREATE') AS api_can_create_in_public,
     has_schema_privilege('dovaryn_migrator', 'public', 'CREATE') AS migrator_can_create_in_public;
 ```
 
-All five results must be `false` after V37 and its privilege callback have completed successfully.
+All six results must be `false` after V38 and its privilege callback have completed successfully.
 
 After rerunning `bootstrap-roles.sql`, verify as the PostgreSQL administrator that the temporary rename helper was removed:
 
@@ -421,7 +433,7 @@ SELECT
     ) AS api_can_execute_trim_java,
     has_function_privilege(
             'dovaryn_api',
-            'core.audit_events_reject_change()',
+            'audit.audit_events_reject_change()',
             'EXECUTE'
     ) AS api_can_execute_audit_trigger,
     has_function_privilege(
@@ -472,7 +484,7 @@ The query must return exactly one row: username `system_migration`, e-mail `syst
 
 Also verify that:
 
-- Application tables, sequences, and functions are located in `core`.
+- Application tables, sequences, and functions are located in `core`, except the audit objects, which are located in `audit`.
 - Flyway history is located only in `flyway.flyway_schema_history`.
 - The migration role owns the application objects.
 - The runtime role has only its intended application privileges.

@@ -12,7 +12,7 @@ import java.util.UUID;
  * Stores the metadata and validation hashes of an audit event query snapshot.
  */
 @Entity
-@Table(name = "audit_event_query_snapshots")
+@Table(schema = "audit", name = "audit_event_query_snapshots")
 public class AuditEventQuerySnapshot {
 
   public static final int MAX_TOTAL_ELEMENTS = 10_000;

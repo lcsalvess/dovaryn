@@ -288,7 +288,7 @@ class SecurityAuditEventsTests {
         """
         SELECT udt_name
         FROM information_schema.columns
-        WHERE table_schema = current_schema()
+        WHERE table_schema = 'audit'
           AND table_name = 'audit_events'
           AND column_name = 'ip_address'
         """,
@@ -373,7 +373,7 @@ class SecurityAuditEventsTests {
   ) {
     jdbcTemplate.update(
         """
-        INSERT INTO audit_events
+        INSERT INTO audit.audit_events
             (event_type, outcome, actor_type, entity_type, entity_id,
              reason, ip_address)
         VALUES (
@@ -410,7 +410,7 @@ class SecurityAuditEventsTests {
           """
           SELECT audit_events.*,
                  host(ip_address) AS ip_address_text
-          FROM audit_events
+          FROM audit.audit_events
           WHERE event_type = ?
             AND actor_username IS NULL
             AND entity_id = ?
@@ -423,7 +423,7 @@ class SecurityAuditEventsTests {
           """
           SELECT audit_events.*,
                  host(ip_address) AS ip_address_text
-          FROM audit_events
+          FROM audit.audit_events
           WHERE event_type = ?
             AND (actor_username = ? OR entity_id = ?)
           """,
@@ -461,7 +461,7 @@ class SecurityAuditEventsTests {
         """
         SELECT audit_events.*,
                host(ip_address) AS ip_address_text
-        FROM audit_events
+        FROM audit.audit_events
         WHERE event_type = 'HTTP_REQUEST_COMPLETED'
           AND correlation_id = ?
         """,
@@ -482,7 +482,7 @@ class SecurityAuditEventsTests {
     final Integer count = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
-        FROM audit_events
+        FROM audit.audit_events
         WHERE event_type = 'HTTP_REQUEST_COMPLETED'
           AND correlation_id = ?
         """,
@@ -497,7 +497,7 @@ class SecurityAuditEventsTests {
     final Integer count = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
-        FROM audit_events
+        FROM audit.audit_events
         WHERE event_type = 'HTTP_REQUEST_COMPLETED'
         """,
         Integer.class
@@ -510,7 +510,7 @@ class SecurityAuditEventsTests {
     final Integer count = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
-        FROM audit_events
+        FROM audit.audit_events
         WHERE event_type = 'LOGIN_BLOCKED'
           AND actor_username IS NULL
           AND entity_id = ?

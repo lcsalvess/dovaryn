@@ -57,7 +57,7 @@ public abstract class SnapshotTestSupport {
     try {
       for (Long auditorId : createdAuditorIds) {
         jdbcTemplate.update(
-            "DELETE FROM audit_event_query_snapshots WHERE actor_user_id = ?",
+            "DELETE FROM audit.audit_event_query_snapshots WHERE actor_user_id = ?",
             auditorId
         );
       }
@@ -126,7 +126,7 @@ public abstract class SnapshotTestSupport {
     // Both timestamps move back to respect the expires_at > created_at constraint.
     int updatedRows = jdbcTemplate.update(
         """
-        UPDATE audit_event_query_snapshots
+        UPDATE audit.audit_event_query_snapshots
         SET created_at = CURRENT_TIMESTAMP - INTERVAL '2 hours',
             expires_at = CURRENT_TIMESTAMP - INTERVAL '1 hour'
         WHERE snapshot_id = ?
@@ -139,7 +139,7 @@ public abstract class SnapshotTestSupport {
 
   protected int countSnapshot(UUID snapshotId) {
     return toInt(jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM audit_event_query_snapshots WHERE snapshot_id = ?",
+        "SELECT COUNT(*) FROM audit.audit_event_query_snapshots WHERE snapshot_id = ?",
         Integer.class,
         snapshotId
     ));
@@ -147,7 +147,7 @@ public abstract class SnapshotTestSupport {
 
   protected int countSnapshotItems(UUID snapshotId) {
     return toInt(jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM audit_event_query_snapshot_items WHERE snapshot_id = ?",
+        "SELECT COUNT(*) FROM audit.audit_event_query_snapshot_items WHERE snapshot_id = ?",
         Integer.class,
         snapshotId
     ));
@@ -155,7 +155,7 @@ public abstract class SnapshotTestSupport {
 
   protected int countSnapshotsByActor(Long actorId) {
     return toInt(jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM audit_event_query_snapshots WHERE actor_user_id = ?",
+        "SELECT COUNT(*) FROM audit.audit_event_query_snapshots WHERE actor_user_id = ?",
         Integer.class,
         actorId
     ));

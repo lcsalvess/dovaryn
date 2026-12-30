@@ -212,6 +212,27 @@ $$
 $$;
 
 -- ============================================================
+-- Dedicated audit schema
+-- ============================================================
+
+-- V38 moves the audit objects from core into this schema.
+CREATE SCHEMA IF NOT EXISTS audit
+    AUTHORIZATION dovaryn_migrator;
+
+ALTER SCHEMA audit
+    OWNER TO dovaryn_migrator;
+
+REVOKE ALL ON SCHEMA audit
+    FROM PUBLIC, dovaryn_api;
+
+-- Runtime can resolve audit objects but cannot create schema objects.
+GRANT USAGE ON SCHEMA audit
+    TO dovaryn_api;
+
+GRANT USAGE, CREATE ON SCHEMA audit
+    TO dovaryn_migrator;
+
+-- ============================================================
 -- Dedicated Flyway metadata schema
 -- ============================================================
 
@@ -542,7 +563,7 @@ COMMIT;
 -- successfully applied.
 --
 -- Once V35 is recorded, rerunning this script revokes that access.
--- The afterMigrate callback also revokes it, after V37 has succeeded.
+-- The afterMigrate callback also revokes it, after V38 has succeeded.
 --
 -- The Flyway history table may currently reside in:
 --   - flyway: dedicated metadata schema;

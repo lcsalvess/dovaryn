@@ -20,7 +20,7 @@ import java.util.UUID;
  * DELETE, and TRUNCATE operations on this table, so no column is updatable.
  */
 @Entity
-@Table(name = "audit_events")
+@Table(schema = "audit", name = "audit_events")
 public class AuditEvent {
 
   @Id

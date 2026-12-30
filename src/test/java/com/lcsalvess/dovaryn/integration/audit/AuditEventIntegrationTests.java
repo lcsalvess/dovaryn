@@ -87,7 +87,7 @@ class AuditEventIntegrationTests {
           insertAuditRow(entityId);
 
           jdbcTemplate.update(
-              "UPDATE audit_events SET outcome = 'FAILURE' WHERE entity_id = ?",
+              "UPDATE audit.audit_events SET outcome = 'FAILURE' WHERE entity_id = ?",
               entityId
           );
         })
@@ -108,7 +108,7 @@ class AuditEventIntegrationTests {
           insertAuditRow(entityId);
 
           jdbcTemplate.update(
-              "DELETE FROM audit_events WHERE entity_id = ?",
+              "DELETE FROM audit.audit_events WHERE entity_id = ?",
               entityId
           );
         })
@@ -127,8 +127,8 @@ class AuditEventIntegrationTests {
             jdbcTemplate.execute(
                 """
                 TRUNCATE TABLE
-                    audit_events,
-                    audit_event_query_snapshot_items
+                    audit.audit_events,
+                    audit.audit_event_query_snapshot_items
                 """
             )
         )
@@ -156,7 +156,7 @@ class AuditEventIntegrationTests {
     Map<String, Object> row = jdbcTemplate.queryForMap(
         """
         SELECT event_type, outcome, actor_type, actor_user_id, entity_type
-        FROM audit_events
+        FROM audit.audit_events
         WHERE entity_id = ?
         """,
         String.valueOf(userId)
@@ -188,7 +188,7 @@ class AuditEventIntegrationTests {
     Map<String, Object> row = jdbcTemplate.queryForMap(
         """
         SELECT event_type, outcome, entity_type
-        FROM audit_events
+        FROM audit.audit_events
         WHERE entity_id = ?
         """,
         String.valueOf(clientId)
@@ -218,7 +218,7 @@ class AuditEventIntegrationTests {
     Map<String, Object> row = jdbcTemplate.queryForMap(
         """
         SELECT event_type, outcome, entity_type
-        FROM audit_events
+        FROM audit.audit_events
         WHERE entity_id = ?
         """,
         String.valueOf(accountId)
@@ -290,7 +290,7 @@ class AuditEventIntegrationTests {
   private void insertAuditRow(String entityId) {
     jdbcTemplate.update(
         """
-        INSERT INTO audit_events
+        INSERT INTO audit.audit_events
             (event_type, outcome, actor_type, entity_type, entity_id)
         VALUES ('USER_CREATED', 'SUCCESS', 'ANONYMOUS', 'USER', ?)
         """,
@@ -300,7 +300,7 @@ class AuditEventIntegrationTests {
 
   private int countByEntityId(String entityId) {
     Integer count = jdbcTemplate.queryForObject(
-        "SELECT count(*) FROM audit_events WHERE entity_id = ?",
+        "SELECT count(*) FROM audit.audit_events WHERE entity_id = ?",
         Integer.class,
         entityId
     );

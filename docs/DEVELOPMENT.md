@@ -36,10 +36,11 @@ The script creates or hardens the login roles `dovaryn_api` and `dovaryn_migrato
 The bootstrap also provisions the schemas:
 
 - `core`, owned by `dovaryn_migrator`, for application tables, sequences, and functions (provisioned as `dovaryn_core` and renamed by V37).
+- `audit`, owned by `dovaryn_migrator`, for the audit tables, sequence, and trigger function (populated by V38).
 - `flyway`, owned by `dovaryn_migrator`, for the Flyway migration history. Neither `dovaryn_api` nor `PUBLIC` has access to it.
 - `dovaryn_admin`, owned by the PostgreSQL administrator executing the script, for the restricted administrative helper used to finalize privileges.
 
-The runtime role receives `USAGE` on `core`, but cannot create objects there. Neither `dovaryn_api` nor `PUBLIC` may create objects in `public`. The migration role receives temporary `CREATE` access to `public` while historical migrations V1–V34 still require it. This privilege is revoked automatically after V37 succeeds through the migration callback.
+The runtime role receives `USAGE` on `core` and `audit`, but cannot create objects there. Neither `dovaryn_api` nor `PUBLIC` may create objects in `public`. The migration role receives temporary `CREATE` access to `public` while historical migrations V1–V34 still require it. This privilege is revoked automatically by the migration callback after V38 has succeeded.
 
 The script intentionally does not set or store passwords.
 
@@ -100,7 +101,7 @@ psql -h localhost -U postgres -d dovaryn_local -v ON_ERROR_STOP=1 -f scripts/db/
 
 Then run `flyway:info`, `flyway:validate`, and `flyway:migrate` as `dovaryn_migrator`.
 
-For a **fresh local installation**, only the bootstrap script is required before the first migration. The Flyway Maven Plugin then applies all pending versioned migrations. V35 moves application objects from `public` into `dovaryn_core`, and V36 hardens the `system_migration` identity, introduces Java-compatible identity normalization, and enforces the credential policy by user type. V37 renames `dovaryn_core` to `core`. The `afterMigrate` callback applies the runtime privileges and removes the migration role's temporary `CREATE` privilege on `public`.
+For a **fresh local installation**, only the bootstrap script is required before the first migration. The Flyway Maven Plugin then applies all pending versioned migrations. V35 moves application objects from `public` into `dovaryn_core`, and V36 hardens the `system_migration` identity, introduces Java-compatible identity normalization, and enforces the credential policy by user type. V37 renames `dovaryn_core` to `core`, and V38 moves the audit objects into `audit`. The `afterMigrate` callback applies the runtime privileges and removes the migration role's temporary `CREATE` privilege on `public`.
 
 The API must be started only after the migration operation has completed successfully.
 
@@ -182,7 +183,7 @@ For the `ADMIN_*` variables, `Conditional` means they are required only when no 
 Database credentials are separated according to their responsibilities:
 
 - `DB_LOCAL_USERNAME` and `DB_LOCAL_PASSWORD`, or their `DB_PROD_*` equivalents, identify the runtime database user (`dovaryn_api`). This user performs application operations and should receive only the table, column, sequence, and function privileges required by the application. It should not own database objects or have privileges to change the database schema.
-- `FLYWAY_USER` and `FLYWAY_PASSWORD` identify the migration database user (`dovaryn_migrator`). This user applies schema migrations and owns the application objects in `core` and the Flyway history in `flyway`. It has `USAGE` and `CREATE` on both schemas. Its temporary `CREATE` privilege on `public` is removed automatically after V37.
+- `FLYWAY_USER` and `FLYWAY_PASSWORD` identify the migration database user (`dovaryn_migrator`). This user applies schema migrations and owns the application objects in `core` and the Flyway history in `flyway`. It has `USAGE` and `CREATE` on both schemas. Its temporary `CREATE` privilege on `public` is removed automatically by the migration callback after V38.
 - In the `test` profile, `DB_TEST_USERNAME` and `DB_TEST_PASSWORD` are used by both the application datasource and Spring Boot-managed Flyway. The dedicated `dovaryn_tester` role owns the test database and the schemas provisioned for tests. A separate migration user is not required.
 
 The Flyway Maven Plugin is configured independently in `pom.xml`:
@@ -529,9 +530,10 @@ Flyway does not create schemas. Before the first test run, connect to `dovaryn_t
 ```sql
 CREATE SCHEMA flyway AUTHORIZATION dovaryn_tester;
 CREATE SCHEMA dovaryn_core AUTHORIZATION dovaryn_tester;
+CREATE SCHEMA audit AUTHORIZATION dovaryn_tester;
 ```
 
-Create the application schema as `dovaryn_core`: V35 moves the objects into it and V37 renames it to `core`.
+Create the application schema as `dovaryn_core`: V35 moves the objects into it and V37 renames it to `core`. V38 moves the audit objects into `audit`.
 
 A test database that still keeps its Flyway history in `dovaryn_core` must be dropped and recreated.
 
@@ -620,7 +622,7 @@ export PRIVILEGE_TEST_APP_PASSWORD=...
 
 Use passwords configured specifically for this throwaway test database. Do not reuse production credentials.
 
-`LegacyDatabaseUpgradeTests` validates the database upgrade path using dedicated legacy database fixtures. It applies V20–V34 first, then V35 and V36, then V37 and the final privilege callback. It verifies the migration history, object ownership and placement, the existence of `core.trim_java(TEXT)`, the hardened `system_migration` identity, all five validated constraints relevant to the reserved identity and credential policy (including the updated V11 and V15 constraints), the identity protection trigger, and the final runtime privileges. Before V37, it moves the history back to `dovaryn_core`, reruns `bootstrap-roles.sql`, and verifies that `move-flyway-history-to-metadata-schema.sql` relocates it unchanged and can be run again. After V37, it verifies that the script rejects history stored in `core`.
+`LegacyDatabaseUpgradeTests` validates the database upgrade path using dedicated legacy database fixtures. It applies V20–V34 first, then V35 and V36, then V37, V38, and the final privilege callback. It verifies the migration history, object ownership and placement, the existence of `core.trim_java(TEXT)`, the hardened `system_migration` identity, all five validated constraints relevant to the reserved identity and credential policy (including the updated V11 and V15 constraints), the identity protection trigger, and the final runtime privileges. Before V37, it moves the history back to `dovaryn_core`, reruns `bootstrap-roles.sql`, and verifies that `move-flyway-history-to-metadata-schema.sql` relocates it unchanged and can be run again. After V37, it verifies that the script rejects history stored in `core`.
 
 ### Running the tests
 

@@ -108,7 +108,7 @@ class SnapshotQueryTests extends SnapshotTestSupport {
     List<Integer> positions = jdbcTemplate.queryForList(
         """
         SELECT position
-        FROM audit_event_query_snapshot_items
+        FROM audit.audit_event_query_snapshot_items
         WHERE snapshot_id = ?
         ORDER BY position
         """,
