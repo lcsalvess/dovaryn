@@ -167,7 +167,7 @@ class UserRoleChangeConcurrencyTests {
       assertEquals(1, tokenVersionOf(employee));
 
       List<Map<String, Object>> events = jdbcTemplate.queryForList(
-          "SELECT reason, actor_user_id, outcome FROM audit_events "
+          "SELECT reason, actor_user_id, outcome FROM audit.audit_events "
               + "WHERE event_type = 'USER_ROLE_CHANGED' AND entity_id = ?",
           String.valueOf(employee.getId())
       );

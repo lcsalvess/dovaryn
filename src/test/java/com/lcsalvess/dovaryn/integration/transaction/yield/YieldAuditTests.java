@@ -94,7 +94,7 @@ class YieldAuditTests
             actor_username,
             entity_type,
             entity_id
-        FROM audit_events
+        FROM audit.audit_events
         WHERE event_type = 'YIELD'
           AND entity_type = 'TRANSACTION'
           AND entity_id = ?
@@ -127,7 +127,7 @@ class YieldAuditTests
 
     jdbcTemplate.execute(
         """
-        ALTER TABLE audit_events
+        ALTER TABLE audit.audit_events
         ADD CONSTRAINT ck_test_reject_yield_audit
         CHECK (event_type <> 'YIELD') NOT VALID
         """
@@ -146,7 +146,7 @@ class YieldAuditTests
     } finally {
       jdbcTemplate.execute(
           """
-          ALTER TABLE audit_events
+          ALTER TABLE audit.audit_events
           DROP CONSTRAINT IF EXISTS ck_test_reject_yield_audit
           """
       );
@@ -196,7 +196,7 @@ class YieldAuditTests
     Long count = jdbcTemplate.queryForObject(
         """
         SELECT count(*)
-        FROM audit_events
+        FROM audit.audit_events
         WHERE event_type = 'YIELD'
         """,
         Long.class

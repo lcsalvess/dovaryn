@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test;
  * either schema, and that ledger append-only triggers remain enabled.
  *
  * <p>The {@code afterMigrate} callback automatically invokes a restricted
- * administrative helper after V37 to revoke the migration role's temporary
+ * administrative helper after V38 to revoke the migration role's temporary
  * CREATE privilege on {@code public}. No post-migration administrator action
  * is required.
  *
@@ -61,12 +61,18 @@ class LeastPrivilegeSmokeTests {
 
   private static final String FLYWAY_SCHEMA = "flyway";
 
-  private static final List<String> DEDICATED_SCHEMA_RELATIONS = List.of(
-      "accounts",
-      "addresses",
+  private static final String AUDIT_SCHEMA = "audit";
+
+  private static final List<String> AUDIT_SCHEMA_RELATIONS = List.of(
       "audit_events",
       "audit_event_query_snapshots",
       "audit_event_query_snapshot_items",
+      "audit_events_id_seq"
+  );
+
+  private static final List<String> DEDICATED_SCHEMA_RELATIONS = List.of(
+      "accounts",
+      "addresses",
       "checking_accounts",
       "clients",
       "savings_accounts",
@@ -80,7 +86,6 @@ class LeastPrivilegeSmokeTests {
   private static final List<String> DEDICATED_SCHEMA_FUNCTIONS = List.of(
       "trim_java(text)",
       "next_employee_id()",
-      "audit_events_reject_change()",
       "transactions_reject_change()",
       "validate_user_identity_before_insert()",
       "prevent_user_identity_update()",
@@ -149,6 +154,53 @@ class LeastPrivilegeSmokeTests {
             () -> "Function must not remain in public schema: " + legacy
         );
       }
+    }
+  }
+
+  @Test
+  @DisplayName("Audit objects reside only in the audit schema")
+  void shouldKeepAuditObjectsInAuditSchema() throws SQLException {
+    try (Connection connection = openMigratorConnection()) {
+      for (String relation : AUDIT_SCHEMA_RELATIONS) {
+        assertNotNull(
+            PrivilegeQueries.relationNameOrNull(connection, AUDIT_SCHEMA + "." + relation),
+            () -> "Expected relation in audit schema: " + relation
+        );
+        assertNull(
+            PrivilegeQueries.relationNameOrNull(connection, CORE_SCHEMA + "." + relation),
+            () -> "Relation must not remain in core: " + relation
+        );
+      }
+
+      assertNotNull(
+          PrivilegeQueries.functionNameOrNull(
+              connection, AUDIT_SCHEMA + ".audit_events_reject_change()"),
+          "Expected the audit trigger function in the audit schema."
+      );
+      assertNull(
+          PrivilegeQueries.functionNameOrNull(
+              connection, CORE_SCHEMA + ".audit_events_reject_change()"),
+          "The audit trigger function must not remain in core."
+      );
+    }
+  }
+
+  @Test
+  @DisplayName("Runtime role can use but not create in the audit schema")
+  void shouldRestrictRuntimeAuditSchemaPrivileges() throws SQLException {
+    String sql =
+        """
+        SELECT
+            has_schema_privilege(current_user, '%s', 'USAGE'),
+            has_schema_privilege(current_user, '%s', 'CREATE')
+        """.formatted(AUDIT_SCHEMA, AUDIT_SCHEMA);
+
+    try (Connection connection = openAppConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+      assertTrue(resultSet.next());
+      assertTrue(resultSet.getBoolean(1), "Runtime role must have USAGE on audit.");
+      assertFalse(resultSet.getBoolean(2), "Runtime role must not have CREATE on audit.");
     }
   }
 
@@ -356,7 +408,7 @@ class LeastPrivilegeSmokeTests {
     );
 
     List<String> triggerFunctions = List.of(
-        CORE_SCHEMA + ".audit_events_reject_change()",
+        AUDIT_SCHEMA + ".audit_events_reject_change()",
         CORE_SCHEMA + ".transactions_reject_change()",
         CORE_SCHEMA + ".validate_user_identity_before_insert()",
         CORE_SCHEMA + ".prevent_user_identity_update()",
@@ -459,9 +511,9 @@ class LeastPrivilegeSmokeTests {
         // SELECT privileges
         "SELECT 1 FROM core.accounts LIMIT 1",
         "SELECT 1 FROM core.addresses LIMIT 1",
-        "SELECT 1 FROM core.audit_events LIMIT 1",
-        "SELECT 1 FROM core.audit_event_query_snapshots LIMIT 1",
-        "SELECT 1 FROM core.audit_event_query_snapshot_items LIMIT 1",
+        "SELECT 1 FROM audit.audit_events LIMIT 1",
+        "SELECT 1 FROM audit.audit_event_query_snapshots LIMIT 1",
+        "SELECT 1 FROM audit.audit_event_query_snapshot_items LIMIT 1",
         "SELECT 1 FROM core.checking_accounts LIMIT 1",
         "SELECT 1 FROM core.clients LIMIT 1",
         "SELECT 1 FROM core.savings_accounts LIMIT 1",
@@ -511,8 +563,8 @@ class LeastPrivilegeSmokeTests {
         "SELECT core.trim_java('  privilege-probe  ')",
 
         // Audit query snapshots: permitted DELETE operations
-        "DELETE FROM core.audit_event_query_snapshots WHERE false",
-        "DELETE FROM core.audit_event_query_snapshot_items WHERE false",
+        "DELETE FROM audit.audit_event_query_snapshots WHERE false",
+        "DELETE FROM audit.audit_event_query_snapshot_items WHERE false",
 
         // Idempotency records
         "UPDATE core.transaction_idempotency_requests "
@@ -537,9 +589,9 @@ class LeastPrivilegeSmokeTests {
     List<String> insertableTables = List.of(
         CORE_SCHEMA + ".accounts",
         CORE_SCHEMA + ".addresses",
-        CORE_SCHEMA + ".audit_events",
-        CORE_SCHEMA + ".audit_event_query_snapshots",
-        CORE_SCHEMA + ".audit_event_query_snapshot_items",
+        AUDIT_SCHEMA + ".audit_events",
+        AUDIT_SCHEMA + ".audit_event_query_snapshots",
+        AUDIT_SCHEMA + ".audit_event_query_snapshot_items",
         CORE_SCHEMA + ".checking_accounts",
         CORE_SCHEMA + ".clients",
         CORE_SCHEMA + ".savings_accounts",
@@ -623,16 +675,16 @@ class LeastPrivilegeSmokeTests {
         // Financial and audit history are append-only
         "DELETE FROM core.transactions WHERE false",
         "UPDATE core.transactions SET amount = amount WHERE false",
-        "DELETE FROM core.audit_events WHERE false",
-        "UPDATE core.audit_events SET outcome = outcome WHERE false",
+        "DELETE FROM audit.audit_events WHERE false",
+        "UPDATE audit.audit_events SET outcome = outcome WHERE false",
 
         // Audit query snapshots: UPDATE and TRUNCATE are not permitted.
-        "UPDATE core.audit_event_query_snapshots "
+        "UPDATE audit.audit_event_query_snapshots "
             + "SET expires_at = expires_at WHERE false",
-        "UPDATE core.audit_event_query_snapshot_items "
+        "UPDATE audit.audit_event_query_snapshot_items "
             + "SET position = position WHERE false",
-        "TRUNCATE TABLE core.audit_event_query_snapshots, "
-            + "core.audit_event_query_snapshot_items",
+        "TRUNCATE TABLE audit.audit_event_query_snapshots, "
+            + "audit.audit_event_query_snapshot_items",
 
         // Physical deletion is forbidden
         "DELETE FROM core.accounts WHERE false",
@@ -642,7 +694,7 @@ class LeastPrivilegeSmokeTests {
 
         // TRUNCATE is a separate privilege from DELETE
         "TRUNCATE TABLE core.transactions",
-        "TRUNCATE TABLE core.audit_events",
+        "TRUNCATE TABLE audit.audit_events",
         "TRUNCATE TABLE core.accounts CASCADE",
 
         // Physical deletion of the remaining business tables
@@ -750,7 +802,7 @@ class LeastPrivilegeSmokeTests {
     assertEquals(PERMISSION_DENIED, exception.getSQLState());
 
     assertFalse(
-        privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".audit_events_reject_change()"),
+        privilegeQueries.appCanExecuteFunction(AUDIT_SCHEMA + ".audit_events_reject_change()"),
         "The callback must revoke unexpected EXECUTE privileges on trigger functions."
     );
 
@@ -913,7 +965,7 @@ class LeastPrivilegeSmokeTests {
     );
 
     statement.execute(
-        "GRANT EXECUTE ON FUNCTION " + CORE_SCHEMA
+        "GRANT EXECUTE ON FUNCTION " + AUDIT_SCHEMA
             + ".audit_events_reject_change() TO " + quotedAppUser
     );
 

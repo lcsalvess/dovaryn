@@ -84,7 +84,11 @@ class LegacyDatabaseUpgradeTests {
 
   private static final int SYSTEM_MIGRATION_IDENTITY_VERSION = 36;
 
-  private static final int FINAL_VERSION = 37;
+  private static final int CORE_SCHEMA_RENAME_VERSION = 37;
+
+  private static final int FINAL_VERSION = 38;
+
+  private static final String AUDIT_SCHEMA = "audit";
 
   private static final List<String> ROLES = List.of(
       LEGACY_OWNER,
@@ -130,6 +134,17 @@ class LegacyDatabaseUpgradeTests {
       "next_employee_id()"
   );
 
+  private static final List<String> AUDIT_TABLES = List.of(
+      "audit_events",
+      "audit_event_query_snapshots",
+      "audit_event_query_snapshot_items"
+  );
+
+  private static final List<String> AUDIT_SEQUENCES = List.of("audit_events_id_seq");
+
+  private static final List<String> AUDIT_FUNCTIONS =
+      List.of("audit_events_reject_change()");
+
   @Test
   @DisplayName(
       "Preserves legacy data and migration history while moving metadata to flyway"
@@ -171,6 +186,11 @@ class LegacyDatabaseUpgradeTests {
       assertNull(
           schemaNameOrNull(admin, CORE_SCHEMA),
           "The target application schema must not already exist."
+      );
+
+      assertNull(
+          schemaNameOrNull(admin, AUDIT_SCHEMA),
+          "The audit schema must not already exist."
       );
 
       assertDatabaseIsEmpty(
@@ -327,7 +347,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, CORE_SCHEMA_RENAME_VERSION),
           "V37 must not be applied during database preparation."
       );
 
@@ -359,7 +379,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, CORE_SCHEMA_RENAME_VERSION),
           "V37 must remain pending until the final migration phase."
       );
 
@@ -400,7 +420,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, CORE_SCHEMA_RENAME_VERSION),
           "V37 must remain pending before the history relocation."
       );
 
@@ -458,7 +478,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       // -----------------------------------------------------------
-      // Phase 6: apply V37 and the final afterMigrate callback.
+      // Phase 6: apply V37 and V38, including the final afterMigrate callback.
       // -----------------------------------------------------------
 
       migrateFinalVersion(
@@ -480,8 +500,13 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertTrue(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, CORE_SCHEMA_RENAME_VERSION),
           "V37 must be successfully recorded."
+      );
+
+      assertTrue(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V38 must be successfully recorded."
       );
 
       assertNull(
@@ -516,15 +541,24 @@ class LegacyDatabaseUpgradeTests {
           admin,
           CORE_SCHEMA,
           MIGRATOR,
-          TABLES,
-          SEQUENCES,
-          FUNCTIONS
+          without(TABLES, AUDIT_TABLES),
+          without(SEQUENCES, AUDIT_SEQUENCES),
+          without(FUNCTIONS, AUDIT_FUNCTIONS)
+      );
+
+      assertApplicationObjectsWereMoved(
+          admin,
+          AUDIT_SCHEMA,
+          MIGRATOR,
+          AUDIT_TABLES,
+          AUDIT_SEQUENCES,
+          AUDIT_FUNCTIONS
       );
 
       assertLegacyAuditEventWasPreserved(
           admin,
           legacyAuditEvent,
-          CORE_SCHEMA
+          AUDIT_SCHEMA
       );
 
       assertSystemMigrationIdentityWasHardened(admin, CORE_SCHEMA);
@@ -642,6 +676,12 @@ class LegacyDatabaseUpgradeTests {
       assertHistoryLocation(admin, CORE_SCHEMA);
       assertUnchanged(admin, finalHistory, CORE_SCHEMA);
     }
+  }
+
+  private static List<String> without(List<String> all, List<String> excluded) {
+    return all.stream()
+        .filter(name -> !excluded.contains(name))
+        .toList();
   }
 
   private static String schemaNameOrNull(

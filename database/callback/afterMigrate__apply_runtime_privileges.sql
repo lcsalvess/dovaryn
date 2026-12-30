@@ -160,6 +160,15 @@ $$
                 'Cannot apply the core runtime privilege policy before V37 has completed successfully.';
         END IF;
 
+        IF NOT EXISTS (SELECT 1
+                       FROM flyway.flyway_schema_history
+                       WHERE version = '38'
+                         AND type = 'SQL'
+                         AND success) THEN
+            RAISE EXCEPTION
+                'Cannot apply the audit runtime privilege policy before V38 has completed successfully.';
+        END IF;
+
         -- ============================================================
         -- SECURITY DEFINER function invariant
         -- ============================================================
@@ -218,21 +227,29 @@ $$
                 'Schema core must be owned by dovaryn_migrator.';
         END IF;
 
+        IF NOT EXISTS (SELECT 1
+                       FROM pg_catalog.pg_namespace AS n
+                       WHERE n.nspname = 'audit'
+                         AND n.nspowner = migrator_oid) THEN
+            RAISE EXCEPTION
+                'Schema audit must be owned by dovaryn_migrator.';
+        END IF;
+
         IF EXISTS (SELECT 1
                    FROM pg_catalog.pg_class AS c
                             JOIN pg_catalog.pg_namespace AS n
                                  ON n.oid = c.relnamespace
-                   WHERE n.nspname = 'core'
+                   WHERE n.nspname IN ('core', 'audit')
                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
                      AND c.relowner <> migrator_oid)
             OR EXISTS (SELECT 1
                        FROM pg_catalog.pg_proc AS p
                                 JOIN pg_catalog.pg_namespace AS n
                                      ON n.oid = p.pronamespace
-                       WHERE n.nspname = 'core'
+                       WHERE n.nspname IN ('core', 'audit')
                          AND p.proowner <> migrator_oid) THEN
             RAISE EXCEPTION
-                'All core tables, sequences and functions must be owned by dovaryn_migrator.';
+                'All core and audit tables, sequences and functions must be owned by dovaryn_migrator.';
         END IF;
 
         -- ============================================================
@@ -376,11 +393,11 @@ $$
         -- can be applied by dovaryn_migrator.
 
         REVOKE ALL PRIVILEGES
-            ON SCHEMA core
+            ON SCHEMA core, audit
             FROM PUBLIC, dovaryn_api;
 
         GRANT USAGE
-            ON SCHEMA core
+            ON SCHEMA core, audit
             TO dovaryn_api;
 
         -- ============================================================
@@ -397,15 +414,15 @@ $$
         -- explicitly, not through PUBLIC.
 
         REVOKE ALL PRIVILEGES
-            ON ALL TABLES IN SCHEMA core
+            ON ALL TABLES IN SCHEMA core, audit
             FROM PUBLIC, dovaryn_api;
 
         REVOKE ALL PRIVILEGES
-            ON ALL SEQUENCES IN SCHEMA core
+            ON ALL SEQUENCES IN SCHEMA core, audit
             FROM PUBLIC, dovaryn_api;
 
         REVOKE ALL PRIVILEGES
-            ON ALL FUNCTIONS IN SCHEMA core
+            ON ALL FUNCTIONS IN SCHEMA core, audit
             FROM PUBLIC, dovaryn_api;
 
         -- ============================================================
@@ -529,7 +546,7 @@ $$
         -- ============================================================
 
         GRANT SELECT, INSERT
-            ON TABLE core.audit_events
+            ON TABLE audit.audit_events
             TO dovaryn_api;
 
         -- Auxiliary data for paginated audit queries.
@@ -537,8 +554,8 @@ $$
 
         GRANT SELECT, INSERT, DELETE
             ON TABLE
-            core.audit_event_query_snapshots,
-            core.audit_event_query_snapshot_items
+            audit.audit_event_query_snapshots,
+            audit.audit_event_query_snapshot_items
             TO dovaryn_api;
 
         -- ============================================================
@@ -561,7 +578,7 @@ $$
             core.account_number_seq,
             core.accounts_id_seq,
             core.addresses_id_seq,
-            core.audit_events_id_seq,
+            audit.audit_events_id_seq,
             core.clients_id_seq,
             core.transaction_idempotency_requests_id_seq,
             core.transactions_id_seq,
@@ -631,17 +648,17 @@ $$
         -- ============================================================
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA core
+            IN SCHEMA core, audit
             REVOKE ALL PRIVILEGES ON TABLES
             FROM PUBLIC, dovaryn_api;
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA core
+            IN SCHEMA core, audit
             REVOKE ALL PRIVILEGES ON SEQUENCES
             FROM PUBLIC, dovaryn_api;
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA core
+            IN SCHEMA core, audit
             REVOKE EXECUTE ON FUNCTIONS
             FROM PUBLIC, dovaryn_api;
 

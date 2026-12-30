@@ -11,7 +11,7 @@ import java.util.UUID;
  * Represents an audit event included in a query snapshot at a specific position.
  */
 @Entity
-@Table(name = "audit_event_query_snapshot_items")
+@Table(schema = "audit", name = "audit_event_query_snapshot_items")
 public class AuditEventQuerySnapshotItem {
 
   @EmbeddedId

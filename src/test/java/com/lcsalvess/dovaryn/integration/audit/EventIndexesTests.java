@@ -26,7 +26,7 @@ class EventIndexesTests {
             """
             SELECT indexname
             FROM pg_indexes
-            WHERE schemaname = 'core'
+            WHERE schemaname = 'audit'
             AND tablename = 'audit_events'
             """,
         String.class
@@ -47,7 +47,7 @@ class EventIndexesTests {
         """
         SELECT indexdef
         FROM pg_indexes
-        WHERE schemaname = 'core'
+        WHERE schemaname = 'audit'
           AND indexname = 'idx_audit_events_actor_username_prefix'
         """,
         String.class

@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `users.password` is now nullable at the database and entity level. Only `SYSTEM` users may have no password, and a missing stored hash is treated as an incorrect current password in the password change flow.
 - Test cleanup removes only `HUMAN` users, preserving the technical `SYSTEM` user.
 - **Breaking:** the application schema is now `core` (V37 renames `dovaryn_core`), and previous application versions cannot run against a migrated database.
+- **Breaking:** the audit tables and trigger function moved from `core` to the `audit` schema (V38). Run `scripts/db/bootstrap-roles.sql` before migrating.
 - **Breaking:** Flyway history now lives in a dedicated `flyway` schema, and Flyway no longer creates schemas automatically. Existing databases require manual steps before migrating (see `docs/OPERATIONS.md`).
 
 ### Security
