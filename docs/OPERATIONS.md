@@ -294,7 +294,8 @@ V37 renames `dovaryn_core` to `core`, so previous application versions cannot ru
 2. Create a backup and verify that it can be restored.
 3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`, which installs `dovaryn_admin.rename_core_schema()`. Then, if the database requires other preparation scripts, run them as described in their sections.
 4. Run `flyway:migrate` as `dovaryn_migrator`.
-5. Start the new application version after the post-migration checks pass.
+5. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql` again to remove `dovaryn_admin.rename_core_schema()`.
+6. Start the new application version after the post-migration checks pass.
 
 ### Databases Already at V35 or Later
 
@@ -332,8 +333,9 @@ The provisioning sequence is:
 4. Configure the runtime datasource variables and the Flyway migration connection variables.
 5. Execute `flyway:info` and `flyway:validate` using the Flyway Maven Plugin.
 6. Execute `flyway:migrate` using `dovaryn_migrator`.
-7. Verify that the migration history and privilege callback completed successfully.
-8. Start the API using the `local` or `prod` profile and the `dovaryn_api` runtime credentials.
+7. Execute `scripts/db/bootstrap-roles.sql` again, using the same administrative account, to remove `dovaryn_admin.rename_core_schema()`.
+8. Verify that the migration history and privilege callback completed successfully.
+9. Start the API using the `local` or `prod` profile and the `dovaryn_api` runtime credentials.
 
 > [!WARNING]
 > Do not execute `transfer-existing-ownership.sql` or `prepare-existing-schema.sql` for a fresh database.
@@ -394,6 +396,14 @@ SELECT
 ```
 
 All five results must be `false` after V37 and its privilege callback have completed successfully.
+
+After rerunning `bootstrap-roles.sql`, verify as the PostgreSQL administrator that the temporary rename helper was removed:
+
+```sql
+SELECT to_regprocedure('dovaryn_admin.rename_core_schema()') IS NULL AS helper_removed;
+```
+
+The result must be `true`.
 
 Verify the intended runtime function privileges:
 

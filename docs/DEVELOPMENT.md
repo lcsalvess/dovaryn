@@ -51,7 +51,7 @@ psql -h localhost -U postgres -d dovaryn_local -v ON_ERROR_STOP=1 -f scripts/db/
 
 Alternatively, in pgAdmin, connect to `dovaryn_local` as a PostgreSQL administrator, open **Query Tool**, paste the full contents of `scripts/db/bootstrap-roles.sql`, and execute it.
 
-Run this bootstrap script before the first migration. It is safe to rerun for the same roles; existing passwords are not changed by the script. When V35 has already been applied successfully, rerunning the bootstrap keeps the migration role's `CREATE` privilege on `public` revoked.
+Run this bootstrap script before the first migration. It is safe to rerun for the same roles; existing passwords are not changed by the script. When V35 has already been applied successfully, rerunning the bootstrap keeps the migration role's `CREATE` privilege on `public` revoked. After the migrations complete through V37, run the script again to remove the temporary `dovaryn_admin.rename_core_schema()` helper.
 
 Set passwords separately and securely. For example, use pgAdmin's login-role properties, or connect with `psql` as an administrator and run `\password dovaryn_api` and `\password dovaryn_migrator` to set them through password prompts.
 
