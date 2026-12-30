@@ -7,21 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.lcsalvess.dovaryn.specialized.database.support.privilege.PrivilegeQueries;
+import com.lcsalvess.dovaryn.specialized.database.support.privilege.PrivilegeTestCredentials;
+import com.lcsalvess.dovaryn.specialized.database.support.privilege.PrivilegeTestMigrationRunner;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.callback.Callback;
-import org.flywaydb.core.api.callback.Context;
-import org.flywaydb.core.api.callback.Event;
-import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -91,37 +87,28 @@ class LeastPrivilegeSmokeTests {
       "protect_system_migration_identity()"
   );
 
-  private static TestCredentials credentials;
+  private static PrivilegeTestCredentials credentials;
+
+  private static PrivilegeQueries privilegeQueries;
 
   @BeforeAll
   static void migrateAsMigrator() throws SQLException {
-    credentials = TestCredentials.fromEnvironment();
+    credentials = PrivilegeTestCredentials.fromEnvironment();
+    privilegeQueries = new PrivilegeQueries(credentials);
 
     assertTrue(
-        migratorCanCreateInPublic(),
+        privilegeQueries.migratorCanCreateInPublic(),
         "Bootstrap must grant temporary CREATE on public before V35."
     );
 
-    Flyway.configure()
-        .dataSource(
-            credentials.databaseUrl(),
-            credentials.migratorUsername(),
-            credentials.migratorPassword()
-        )
-        .defaultSchema(FLYWAY_SCHEMA)
-        .schemas(FLYWAY_SCHEMA)
-        .createSchemas(false)
-        .locations("filesystem:database/migration")
-        .callbackLocations(
-            "filesystem:database/migration",
-            "filesystem:database/callback"
-        )
-        .callbacks(timezoneVerificationCallback())
-        .load()
-        .migrate();
+    PrivilegeTestMigrationRunner.migrateWithCallbacks(
+        credentials,
+        FLYWAY_SCHEMA,
+        PrivilegeTestMigrationRunner.timezoneVerificationCallback()
+    );
 
     assertFalse(
-        migratorCanCreateInPublic(),
+        privilegeQueries.migratorCanCreateInPublic(),
         "The afterMigrate callback must revoke temporary CREATE on public."
     );
   }
@@ -131,7 +118,7 @@ class LeastPrivilegeSmokeTests {
   void shouldKeepApplicationObjectsInDedicatedSchema() throws SQLException {
     try (Connection connection = openMigratorConnection()) {
       assertNull(
-          schemaNameOrNull(connection),
+          PrivilegeQueries.schemaNameOrNull(connection, LEGACY_CORE_SCHEMA),
           "The legacy application schema must no longer exist after V37."
       );
 
@@ -140,11 +127,11 @@ class LeastPrivilegeSmokeTests {
         String legacy = "public." + relation;
 
         assertNotNull(
-            relationNameOrNull(connection, target),
+            PrivilegeQueries.relationNameOrNull(connection, target),
             () -> "Expected relation in dedicated schema: " + target
         );
         assertNull(
-            relationNameOrNull(connection, legacy),
+            PrivilegeQueries.relationNameOrNull(connection, legacy),
             () -> "Relation must not remain in public schema: " + legacy
         );
       }
@@ -154,11 +141,11 @@ class LeastPrivilegeSmokeTests {
         String legacy = "public." + function;
 
         assertNotNull(
-            functionNameOrNull(connection, target),
+            PrivilegeQueries.functionNameOrNull(connection, target),
             () -> "Expected function in dedicated schema: " + target
         );
         assertNull(
-            functionNameOrNull(connection, legacy),
+            PrivilegeQueries.functionNameOrNull(connection, legacy),
             () -> "Function must not remain in public schema: " + legacy
         );
       }
@@ -172,7 +159,7 @@ class LeastPrivilegeSmokeTests {
       String target = FLYWAY_SCHEMA + ".flyway_schema_history";
 
       assertNotNull(
-          relationNameOrNull(connection, target),
+          PrivilegeQueries.relationNameOrNull(connection, target),
           () -> "Expected Flyway history in dedicated schema: " + target
       );
 
@@ -180,7 +167,7 @@ class LeastPrivilegeSmokeTests {
         String unexpected = schema + ".flyway_schema_history";
 
         assertNull(
-            relationNameOrNull(connection, unexpected),
+            PrivilegeQueries.relationNameOrNull(connection, unexpected),
             () -> "Flyway history must not remain in: " + unexpected
         );
       }
@@ -354,17 +341,17 @@ class LeastPrivilegeSmokeTests {
   @DisplayName("Runtime can execute only explicitly granted application functions")
   void shouldRestrictFunctionExecution() throws SQLException {
     assertTrue(
-        appCanExecuteFunction(CORE_SCHEMA + ".next_employee_id()"),
+        privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".next_employee_id()"),
         "Runtime role must be able to execute next_employee_id()."
     );
 
     assertTrue(
-        appCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
+        privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
         "Runtime role must be able to execute trim_java(TEXT)."
     );
 
     assertFalse(
-        publicHasTrimJavaExecutePrivilege(),
+        privilegeQueries.publicCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
         "PUBLIC must not have EXECUTE on trim_java(TEXT)."
     );
 
@@ -378,7 +365,7 @@ class LeastPrivilegeSmokeTests {
 
     for (String function : triggerFunctions) {
       assertFalse(
-          appCanExecuteFunction(function),
+          privilegeQueries.appCanExecuteFunction(function),
           () -> "Runtime role must not directly execute trigger function: " + function
       );
     }
@@ -452,7 +439,7 @@ class LeastPrivilegeSmokeTests {
     assertDoesNotThrow(() -> executeAsMigrator(sql));
 
     assertFalse(
-        migratorCanCreateInPublic(),
+        privilegeQueries.migratorCanCreateInPublic(),
         "Repeated helper invocation must not reopen CREATE on public."
     );
   }
@@ -562,7 +549,7 @@ class LeastPrivilegeSmokeTests {
 
     for (String table : insertableTables) {
       assertTrue(
-          appHasTablePrivilege(table, "INSERT"),
+          privilegeQueries.appHasTablePrivilege(table, "INSERT"),
           () -> "Expected INSERT privilege on: " + table
       );
     }
@@ -583,31 +570,43 @@ class LeastPrivilegeSmokeTests {
 
     for (String column : insertableUserColumns) {
       assertTrue(
-          appHasUserColumnPrivilege(column, "INSERT"),
+          privilegeQueries.appHasColumnPrivilege(
+              CORE_SCHEMA + ".users",
+              column,
+              "INSERT"
+          ),
           () -> "Expected INSERT privilege on " + CORE_SCHEMA + ".users." + column
       );
     }
 
     assertFalse(
-        appHasTablePrivilege(CORE_SCHEMA + ".users", "INSERT"),
+        privilegeQueries.appHasTablePrivilege(CORE_SCHEMA + ".users", "INSERT"),
         "The runtime role must not have table-level INSERT on users."
     );
 
     assertFalse(
-        appHasUserColumnPrivilege("user_type", "INSERT"),
+        privilegeQueries.appHasColumnPrivilege(
+            CORE_SCHEMA + ".users",
+            "user_type",
+            "INSERT"
+        ),
         "The runtime role must not be allowed to insert user_type."
     );
 
     // full_name is insert-only after the legacy backfill.
     assertFalse(
-        appHasUserColumnPrivilege("full_name", "UPDATE"),
+        privilegeQueries.appHasColumnPrivilege(
+            CORE_SCHEMA + ".users",
+            "full_name",
+            "UPDATE"
+        ),
         "The runtime role must not be allowed to update full_name."
     );
 
     // The employee sequence must not be directly accessible.
     for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
       assertFalse(
-          appHasSequencePrivilege(
+          privilegeQueries.appHasSequencePrivilege(
               CORE_SCHEMA + ".employee_id_seq",
               privilege
           ),
@@ -736,22 +735,10 @@ class LeastPrivilegeSmokeTests {
       grantTamperedRuntimePrivileges(statement, credentials.appUsername());
     }
 
-    Flyway.configure()
-        .dataSource(
-            credentials.databaseUrl(),
-            credentials.migratorUsername(),
-            credentials.migratorPassword()
-        )
-        .defaultSchema(FLYWAY_SCHEMA)
-        .schemas(FLYWAY_SCHEMA)
-        .createSchemas(false)
-        .locations("filesystem:database/migration")
-        .callbackLocations(
-            "filesystem:database/migration",
-            "filesystem:database/callback"
-        )
-        .load()
-        .migrate();
+    PrivilegeTestMigrationRunner.migrateWithCallbacks(
+        credentials,
+        FLYWAY_SCHEMA
+    );
 
     SQLException exception = assertThrows(
         SQLException.class,
@@ -763,22 +750,22 @@ class LeastPrivilegeSmokeTests {
     assertEquals(PERMISSION_DENIED, exception.getSQLState());
 
     assertFalse(
-        appCanExecuteFunction(CORE_SCHEMA + ".audit_events_reject_change()"),
+        privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".audit_events_reject_change()"),
         "The callback must revoke unexpected EXECUTE privileges on trigger functions."
     );
 
     assertTrue(
-        appCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
+        privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
         "The callback must preserve the required runtime EXECUTE grant on trim_java(TEXT)."
     );
 
     assertFalse(
-        publicHasTrimJavaExecutePrivilege(),
+        privilegeQueries.publicCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
         "The callback must revoke unexpected EXECUTE privileges granted to PUBLIC."
     );
 
     assertFalse(
-        migratorCanCreateInPublic(),
+        privilegeQueries.migratorCanCreateInPublic(),
         "The callback must keep public closed after subsequent migrations."
     );
   }
@@ -817,7 +804,7 @@ class LeastPrivilegeSmokeTests {
       try {
         for (String privilege : List.of("SELECT", "INSERT", "UPDATE", "DELETE")) {
           assertFalse(
-              appHasTablePrivilege(
+              privilegeQueries.appHasTablePrivilege(
                   CORE_SCHEMA + ".privilege_default_probe",
                   privilege
               ),
@@ -827,7 +814,7 @@ class LeastPrivilegeSmokeTests {
 
         for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
           assertFalse(
-              appHasSequencePrivilege(
+              privilegeQueries.appHasSequencePrivilege(
                   CORE_SCHEMA + ".privilege_default_probe_seq",
                   privilege
               ),
@@ -836,7 +823,7 @@ class LeastPrivilegeSmokeTests {
         }
 
         assertFalse(
-            appCanExecuteFunction(CORE_SCHEMA + ".privilege_default_probe()"),
+            privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".privilege_default_probe()"),
             "A new function must not grant EXECUTE to the runtime role."
         );
 
@@ -900,66 +887,11 @@ class LeastPrivilegeSmokeTests {
   }
 
   private static Connection openMigratorConnection() throws SQLException {
-    return DriverManager.getConnection(
-        credentials.databaseUrl(),
-        credentials.migratorUsername(),
-        credentials.migratorPassword()
-    );
+    return credentials.openMigratorConnection();
   }
 
   private static Connection openAppConnection() throws SQLException {
-    return DriverManager.getConnection(
-        credentials.databaseUrl(),
-        credentials.appUsername(),
-        credentials.appPassword()
-    );
-  }
-
-  private static String schemaNameOrNull(
-      Connection connection
-  ) throws SQLException {
-    try (PreparedStatement statement = connection.prepareStatement(
-        "SELECT to_regnamespace(?)::text"
-    )) {
-      statement.setString(1, LeastPrivilegeSmokeTests.LEGACY_CORE_SCHEMA);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getString(1);
-      }
-    }
-  }
-
-  private static String relationNameOrNull(
-      Connection connection,
-      String qualifiedName
-  ) throws SQLException {
-    try (PreparedStatement statement = connection.prepareStatement(
-        "SELECT to_regclass(?)::text"
-    )) {
-      statement.setString(1, qualifiedName);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getString(1);
-      }
-    }
-  }
-
-  private static String functionNameOrNull(
-      Connection connection,
-      String qualifiedName
-  ) throws SQLException {
-    try (PreparedStatement statement = connection.prepareStatement(
-        "SELECT to_regprocedure(?)::text"
-    )) {
-      statement.setString(1, qualifiedName);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getString(1);
-      }
-    }
+    return credentials.openAppConnection();
   }
 
   /**
@@ -995,146 +927,6 @@ class LeastPrivilegeSmokeTests {
     return "\"" + identifier.replace("\"", "\"\"") + "\"";
   }
 
-  private static boolean migratorCanCreateInPublic() throws SQLException {
-    String sql =
-        """
-        SELECT has_schema_privilege(current_user, 'public', 'CREATE')
-        """;
-
-    try (Connection connection = openMigratorConnection();
-         Statement statement = connection.createStatement();
-         ResultSet resultSet = statement.executeQuery(sql)) {
-
-      assertTrue(resultSet.next());
-      return resultSet.getBoolean(1);
-    }
-  }
-
-  private static boolean appHasSequencePrivilege(
-      String sequence,
-      String privilege
-  ) throws SQLException {
-    String sql =
-        """
-        SELECT has_sequence_privilege(current_user, ?, ?)
-        """;
-
-    try (Connection connection = openAppConnection();
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-
-      statement.setString(1, sequence);
-      statement.setString(2, privilege);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
-      }
-    }
-  }
-
-  private static boolean appHasTablePrivilege(
-      String table,
-      String privilege
-  ) throws SQLException {
-    String sql =
-        """
-        SELECT has_table_privilege(current_user, ?, ?)
-        """;
-
-    try (Connection connection = openAppConnection();
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-
-      statement.setString(1, table);
-      statement.setString(2, privilege);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
-      }
-    }
-  }
-
-  private static boolean appHasUserColumnPrivilege(
-      String column,
-      String privilege
-  ) throws SQLException {
-    String sql =
-        """
-        SELECT has_column_privilege(current_user, ?, ?, ?)
-        """;
-
-    try (Connection connection = openAppConnection();
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-
-      statement.setString(1, CORE_SCHEMA + ".users");
-      statement.setString(2, column);
-      statement.setString(3, privilege);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
-      }
-    }
-  }
-
-  private static boolean appCanExecuteFunction(String function)
-      throws SQLException {
-
-    String sql =
-        """
-        SELECT has_function_privilege(current_user, ?, 'EXECUTE')
-        """;
-
-    try (Connection connection = openAppConnection();
-         PreparedStatement statement = connection.prepareStatement(sql)) {
-
-      statement.setString(1, function);
-
-      try (ResultSet resultSet = statement.executeQuery()) {
-        assertTrue(resultSet.next());
-        return resultSet.getBoolean(1);
-      }
-    }
-  }
-
-  /**
-   * Checks whether PostgreSQL PUBLIC has EXECUTE
-   * on the trim_java(TEXT) function.
-   *
-   * <p>PUBLIC is represented by grantee OID zero in the function ACL.
-   * When {@code proacl} is null, PostgreSQL's default function ACL is used.
-   */
-  private static boolean publicHasTrimJavaExecutePrivilege()
-      throws SQLException {
-
-    String sql =
-        """
-        SELECT EXISTS (
-            SELECT 1
-            FROM pg_catalog.pg_proc AS p
-            CROSS JOIN LATERAL pg_catalog.aclexplode(
-                COALESCE(
-                    p.proacl,
-                    pg_catalog.acldefault('f', p.proowner)
-                )
-            ) AS acl
-            WHERE p.oid = pg_catalog.to_regprocedure(
-                'core.trim_java(text)'
-            )
-              AND acl.grantee = 0
-              AND acl.privilege_type = 'EXECUTE'
-        )
-        """;
-
-    try (Connection connection = openMigratorConnection();
-         Statement statement = connection.createStatement();
-         ResultSet resultSet = statement.executeQuery(sql)) {
-
-      assertTrue(resultSet.next());
-      return resultSet.getBoolean(1);
-    }
-  }
-
   /**
    * Executes SQL probes declared as constants inside this test class.
    * No SQL is accepted from environment variables or external requests.
@@ -1154,91 +946,6 @@ class LeastPrivilegeSmokeTests {
     try (Connection connection = openAppConnection();
          Statement statement = connection.createStatement()) {
       statement.execute(sql);
-    }
-  }
-
-  private static Callback timezoneVerificationCallback() {
-    return new Callback() {
-      @Override
-      public boolean supports(Event event, Context context) {
-        return event == Event.BEFORE_EACH_MIGRATE;
-      }
-
-      @Override
-      public boolean canHandleInTransaction(Event event, Context context) {
-        return true;
-      }
-
-      @Override
-      public void handle(Event event, Context context) {
-        try (Statement statement = context.getConnection().createStatement();
-             ResultSet resultSet = statement.executeQuery(
-                 "SELECT current_setting('TimeZone')"
-             )) {
-
-          assertTrue(resultSet.next());
-
-          assertEquals(
-              "America/Sao_Paulo",
-              resultSet.getString(1),
-              "Flyway migration connection must use America/Sao_Paulo"
-          );
-
-        } catch (SQLException exception) {
-          throw new AssertionError(
-              "Could not verify Flyway session timezone",
-              exception
-          );
-        }
-      }
-
-      @Override
-      public @NonNull String getCallbackName() {
-        return "TimezoneVerification";
-      }
-    };
-  }
-
-  private record TestCredentials(
-      String databaseUrl,
-      String migratorUsername,
-      String migratorPassword,
-      String appUsername,
-      String appPassword
-  ) {
-
-    static TestCredentials fromEnvironment() {
-      String url = System.getenv("PRIVILEGE_TEST_DB_URL");
-      String migratorUsername = System.getenv("PRIVILEGE_TEST_MIGRATOR_USER");
-      String migratorPassword = System.getenv("PRIVILEGE_TEST_MIGRATOR_PASSWORD");
-      String appUsername = System.getenv("PRIVILEGE_TEST_APP_USER");
-      String appPassword = System.getenv("PRIVILEGE_TEST_APP_PASSWORD");
-
-      assumeTrue(
-          isPresent(url)
-              && isPresent(migratorUsername)
-              && isPresent(migratorPassword)
-              && isPresent(appUsername)
-              && isPresent(appPassword),
-          "PRIVILEGE_TEST_* environment variables are not set"
-      );
-
-      return new TestCredentials(
-          url,
-          migratorUsername,
-          migratorPassword,
-          appUsername,
-          appPassword
-      );
-    }
-
-    private static boolean isPresent(String value) {
-      return value != null && !value.isBlank();
-    }
-
-    @Override
-    public @NonNull String toString() {
-      return "TestCredentials[credentials=REDACTED]";
     }
   }
 }
