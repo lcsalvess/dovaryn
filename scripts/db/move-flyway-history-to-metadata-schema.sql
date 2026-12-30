@@ -6,10 +6,21 @@
 --   2. Stop the Dovaryn application and all Flyway migration processes.
 --   3. Run as a PostgreSQL superuser after scripts/db/bootstrap-roles.sql.
 --   4. The database must have successfully applied V35 or a later migration.
---   5. dovaryn_core and flyway must exist and be owned by dovaryn_migrator.
---   6. dovaryn_migrator must own the existing Flyway history table.
+--      If the application schema is core, V37 must also have succeeded.
+--   5. Exactly one application schema must exist:
+--      dovaryn_core (before V37) or core (after V37).
+--      It must be owned by dovaryn_migrator.
+--   6. The flyway schema must exist and be owned by dovaryn_migrator.
+--   7. dovaryn_migrator must own the existing Flyway history table.
 --
--- The supported legacy location is dovaryn_core.flyway_schema_history.
+-- The supported application schema names are:
+--   - dovaryn_core: databases migrated through V36.
+--   - core: databases migrated through V37 or later.
+--
+-- The supported history locations are:
+--   - <application_schema>.flyway_schema_history
+--   - flyway.flyway_schema_history
+--
 -- The destination is flyway.flyway_schema_history.
 -- If the history is already in flyway, the script is idempotent and only
 -- reapplies and verifies the metadata access policy.
@@ -36,11 +47,14 @@ SET LOCAL search_path = pg_catalog;
 DO
 $relocate_post_v35_flyway_history$
     DECLARE
+        v_application_schema_count     BIGINT;
+        v_application_schema           TEXT;
         v_history_count                BIGINT;
         v_history_schema               TEXT;
         v_history_relkind              TEXT;
         v_history_owner                TEXT;
         v_v35_success                  BOOLEAN;
+        v_v37_success                  BOOLEAN;
         v_api_has_schema_privileges    BOOLEAN;
         v_public_has_schema_privileges BOOLEAN;
         v_api_has_table_privileges     BOOLEAN;
@@ -68,38 +82,60 @@ $relocate_post_v35_flyway_history$
                 CURRENT_USER;
         END IF;
 
-        -- Validate the expected roles and schemas before changing anything.
+        -- Validate the expected roles before changing anything.
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_roles
                        WHERE rolname = 'dovaryn_migrator') THEN
-            RAISE EXCEPTION 'Required role dovaryn_migrator does not exist.';
+            RAISE EXCEPTION
+                'Required role dovaryn_migrator does not exist.';
         END IF;
 
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_roles
                        WHERE rolname = 'dovaryn_api') THEN
-            RAISE EXCEPTION 'Required role dovaryn_api does not exist.';
+            RAISE EXCEPTION
+                'Required role dovaryn_api does not exist.';
+        END IF;
+
+        -- Exactly one application schema must exist:
+        -- dovaryn_core before V37, or core after V37.
+        SELECT pg_catalog.count(*),
+               pg_catalog.min(namespace.nspname)
+        INTO
+            v_application_schema_count,
+            v_application_schema
+        FROM pg_catalog.pg_namespace AS namespace
+        WHERE namespace.nspname IN ('dovaryn_core', 'core');
+
+        IF v_application_schema_count <> 1 THEN
+            RAISE EXCEPTION
+                'Exactly one application schema (dovaryn_core or core) must exist; found %.',
+                v_application_schema_count;
         END IF;
 
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_namespace AS namespace
-                       WHERE namespace.nspname = 'dovaryn_core'
-                         AND pg_catalog.pg_get_userbyid(namespace.nspowner) = 'dovaryn_migrator') THEN
+                       WHERE namespace.nspname = v_application_schema
+                         AND pg_catalog.pg_get_userbyid(namespace.nspowner)
+                           = 'dovaryn_migrator') THEN
             RAISE EXCEPTION
-                'Schema dovaryn_core must exist and be owned by dovaryn_migrator.';
+                'Application schema % must be owned by dovaryn_migrator.',
+                v_application_schema;
         END IF;
 
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_namespace AS namespace
                        WHERE namespace.nspname = 'flyway'
-                         AND pg_catalog.pg_get_userbyid(namespace.nspowner) = 'dovaryn_migrator') THEN
+                         AND pg_catalog.pg_get_userbyid(namespace.nspowner)
+                           = 'dovaryn_migrator') THEN
             RAISE EXCEPTION
                 'Schema flyway must exist and be owned by dovaryn_migrator. Run bootstrap-roles.sql first.';
         END IF;
 
         -- Find every non-system relation using the Flyway history table name.
-        -- Exactly one relation must exist, and it must be in dovaryn_core or
-        -- already in flyway. A public or unexpected location is rejected.
+        -- Exactly one relation must exist, and it must be in the active
+        -- application schema or already in flyway. A public or unexpected
+        -- location is rejected.
         SELECT pg_catalog.count(*),
                pg_catalog.min(namespace.nspname)
         INTO
@@ -115,7 +151,8 @@ $relocate_post_v35_flyway_history$
 
         IF v_history_count = 0 THEN
             RAISE EXCEPTION
-                'Flyway history table was not found in dovaryn_core or flyway.';
+                'Flyway history table was not found in application schema % or flyway.',
+                v_application_schema;
         END IF;
 
         IF v_history_count > 1 THEN
@@ -124,9 +161,10 @@ $relocate_post_v35_flyway_history$
                 v_history_count;
         END IF;
 
-        IF v_history_schema NOT IN ('dovaryn_core', 'flyway') THEN
+        IF v_history_schema NOT IN (v_application_schema, 'flyway') THEN
             RAISE EXCEPTION
-                'Post-V35 Flyway history must be in dovaryn_core or flyway; found schema %.',
+                'Post-V35 Flyway history must be in application schema % or flyway; found schema %.',
+                v_application_schema,
                 v_history_schema;
         END IF;
 
@@ -160,14 +198,16 @@ $relocate_post_v35_flyway_history$
                 v_history_schema
                 );
 
-        -- This path is valid only after V35 has been successfully recorded.
+        -- This path is valid only after V35 has been successfully recorded
+        -- as a SQL migration.
         EXECUTE pg_catalog.format(
                 'SELECT EXISTS (
-                     SELECT 1
-                     FROM %I.flyway_schema_history
-                     WHERE version = $1
-                       AND success
-                 )',
+                    SELECT 1
+                    FROM %I.flyway_schema_history
+                    WHERE version = $1
+                      AND type = ''SQL''
+                      AND success
+                )',
                 v_history_schema
                 )
             INTO v_v35_success
@@ -175,7 +215,30 @@ $relocate_post_v35_flyway_history$
 
         IF NOT COALESCE(v_v35_success, FALSE) THEN
             RAISE EXCEPTION
-                'A successful V35 migration is required before post-V35 history relocation.';
+                'A successful V35 SQL migration is required before post-V35 history relocation.';
+        END IF;
+
+        -- A database using the renamed application schema must have
+        -- successfully recorded V37 as a SQL migration. This prevents
+        -- accepting a manually renamed or otherwise inconsistent schema.
+        IF v_application_schema = 'core' THEN
+            EXECUTE pg_catalog.format(
+                    'SELECT EXISTS (
+                        SELECT 1
+                        FROM %I.flyway_schema_history
+                        WHERE version = $1
+                          AND type = ''SQL''
+                          AND success
+                    )',
+                    v_history_schema
+                    )
+                INTO v_v37_success
+                USING '37';
+
+            IF NOT COALESCE(v_v37_success, FALSE) THEN
+                RAISE EXCEPTION
+                    'A successful V37 SQL migration is required when the application schema is core.';
+            END IF;
         END IF;
 
         -- Move the original table. Its rows, checksums, indexes, and ownership
@@ -217,9 +280,10 @@ $relocate_post_v35_flyway_history$
         END IF;
 
         IF pg_catalog.to_regclass('dovaryn_core.flyway_schema_history') IS NOT NULL
+            OR pg_catalog.to_regclass('core.flyway_schema_history') IS NOT NULL
             OR pg_catalog.to_regclass('public.flyway_schema_history') IS NOT NULL THEN
             RAISE EXCEPTION
-                'Flyway history must not remain in dovaryn_core or public.';
+                'Flyway history must not remain in dovaryn_core, core or public.';
         END IF;
 
         IF NOT EXISTS (SELECT 1
@@ -229,15 +293,24 @@ $relocate_post_v35_flyway_history$
                        WHERE namespace.nspname = 'flyway'
                          AND relation.relname = 'flyway_schema_history'
                          AND relation.relkind = 'r'
-                         AND pg_catalog.pg_get_userbyid(relation.relowner) = 'dovaryn_migrator') THEN
+                         AND pg_catalog.pg_get_userbyid(relation.relowner)
+                           = 'dovaryn_migrator') THEN
             RAISE EXCEPTION
                 'flyway.flyway_schema_history must be an ordinary table owned by dovaryn_migrator.';
         END IF;
 
         -- Verify effective schema privileges, including inherited role grants.
         v_api_has_schema_privileges :=
-                pg_catalog.has_schema_privilege('dovaryn_api', 'flyway', 'USAGE')
-                    OR pg_catalog.has_schema_privilege('dovaryn_api', 'flyway', 'CREATE');
+                pg_catalog.has_schema_privilege(
+                        'dovaryn_api',
+                        'flyway',
+                        'USAGE'
+                )
+                    OR pg_catalog.has_schema_privilege(
+                        'dovaryn_api',
+                        'flyway',
+                        'CREATE'
+                       );
 
         IF v_api_has_schema_privileges THEN
             RAISE EXCEPTION
@@ -245,8 +318,16 @@ $relocate_post_v35_flyway_history$
         END IF;
 
         v_public_has_schema_privileges :=
-                pg_catalog.has_schema_privilege('public', 'flyway', 'USAGE')
-                    OR pg_catalog.has_schema_privilege('public', 'flyway', 'CREATE');
+                pg_catalog.has_schema_privilege(
+                        'public',
+                        'flyway',
+                        'USAGE'
+                )
+                    OR pg_catalog.has_schema_privilege(
+                        'public',
+                        'flyway',
+                        'CREATE'
+                       );
 
         IF v_public_has_schema_privileges THEN
             RAISE EXCEPTION
@@ -254,9 +335,13 @@ $relocate_post_v35_flyway_history$
         END IF;
 
         IF NOT pg_catalog.has_schema_privilege(
-                'dovaryn_migrator', 'flyway', 'USAGE'
+                'dovaryn_migrator',
+                'flyway',
+                'USAGE'
                ) OR NOT pg_catalog.has_schema_privilege(
-                'dovaryn_migrator', 'flyway', 'CREATE'
+                'dovaryn_migrator',
+                'flyway',
+                'CREATE'
                         ) THEN
             RAISE EXCEPTION
                 'dovaryn_migrator must retain both USAGE and CREATE on schema flyway.';

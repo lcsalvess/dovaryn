@@ -11,6 +11,9 @@ import org.jspecify.annotations.NonNull;
 
 /**
  * Runs the Flyway phases used to reproduce and upgrade a legacy database.
+ *
+ * <p>Application schemas must be provisioned separately before migrations.
+ * Flyway manages only its dedicated metadata schema.
  */
 public final class DatabaseMigrationRunner {
 
@@ -48,6 +51,7 @@ public final class DatabaseMigrationRunner {
         )
         .defaultSchema("public")
         .schemas("public")
+        .createSchemas(false)
         .locations(MIGRATION_LOCATION)
         .callbackLocations(LEGACY_CALLBACK_LOCATION)
         .callbacks(new LegacyUpgradeTimezoneCallback())
@@ -58,15 +62,17 @@ public final class DatabaseMigrationRunner {
   }
 
   /**
-   * Applies the intermediate migrations while keeping the final application
-   * privilege callback out of this phase.
+   * Applies intermediate migrations without the final runtime privilege
+   * callback.
+   *
+   * <p>The application schema must already exist. Flyway manages only
+   * its metadata schema.
    */
   public static void migrateIntermediateVersions(
       String databaseUrl,
       String migrator,
       String migratorPassword,
       String flywaySchema,
-      String applicationSchema,
       int targetVersion
   ) {
     Flyway.configure()
@@ -76,7 +82,8 @@ public final class DatabaseMigrationRunner {
             migratorPassword
         )
         .defaultSchema(flywaySchema)
-        .schemas(flywaySchema, applicationSchema, "public")
+        .schemas(flywaySchema)
+        .createSchemas(false)
         .locations(MIGRATION_LOCATION)
         .callbackLocations(MIGRATION_LOCATION)
         .target(MigrationVersion.fromVersion(Integer.toString(targetVersion)))
@@ -88,13 +95,15 @@ public final class DatabaseMigrationRunner {
   /**
    * Applies the final migrations and the application runtime privilege
    * callback.
+   *
+   * <p>The application schema must already exist. Flyway manages only
+   * its metadata schema.
    */
   public static void migrateFinalVersion(
       String databaseUrl,
       String migrator,
       String migratorPassword,
       String flywaySchema,
-      String applicationSchema,
       int targetVersion
   ) {
     Flyway.configure()
@@ -104,7 +113,8 @@ public final class DatabaseMigrationRunner {
             migratorPassword
         )
         .defaultSchema(flywaySchema)
-        .schemas(flywaySchema, applicationSchema, "public")
+        .schemas(flywaySchema)
+        .createSchemas(false)
         .locations(MIGRATION_LOCATION)
         .callbackLocations(
             MIGRATION_LOCATION,

@@ -55,6 +55,13 @@ $$
                 'Role dovaryn_migrator does not exist; run scripts/db/bootstrap-roles.sql first';
         END IF;
 
+        IF EXISTS (SELECT 1
+                   FROM pg_catalog.pg_namespace
+                   WHERE nspname = 'core') THEN
+            RAISE EXCEPTION
+                'Schema core exists; this script only supports databases from V19 through V34';
+        END IF;
+
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_namespace
                        WHERE nspname = 'dovaryn_core') THEN

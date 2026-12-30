@@ -256,8 +256,9 @@
 
                     <schemas>
                         <schema>flyway</schema>
-                        <schema>dovaryn_core</schema>
                     </schemas>
+
+                    <createSchemas>false</createSchemas>
 
                     <locations>
                         <location>filesystem:database/migration</location>

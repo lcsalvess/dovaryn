@@ -73,13 +73,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * environment setting and keeps {@code @Profile("!test")} components active.
  *
  * <p>Flyway stores its migration metadata in the dedicated {@code flyway}
- * schema, while application objects remain in {@code dovaryn_core}.
+ * schema, while application objects reside in {@code core}. V37 renames
+ * the former application schema {@code dovaryn_core} to {@code core}.
  *
- * <p>The Flyway {@code afterMigrate} callback also finalizes the migration
- * role's legacy schema privileges through a restricted administrative helper.
- * After V35, {@code dovaryn_migrator} must retain CREATE on
- * {@code dovaryn_core} and USAGE and CREATE on {@code flyway}, but must not
- * have CREATE on {@code public}. The runtime role must not access
+ * <p>The Flyway {@code afterMigrate} callback finalizes the migration
+ * role's application schema privileges through a restricted administrative
+ * helper. After V37, {@code dovaryn_migrator} must retain CREATE on
+ * {@code core} and USAGE and CREATE on {@code flyway}, but must not have
+ * CREATE on {@code public}. The runtime role must not access
  * {@code flyway} or {@code dovaryn_admin}.
  *
  * <p>The runtime role does not have DELETE privileges, so data created here
@@ -97,7 +98,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DisplayName("Application flows under the restricted runtime role")
 class RuntimePrivilegesEndToEndTests {
 
-  private static final String CORE_SCHEMA = "dovaryn_core";
+  private static final String CORE_SCHEMA = "core";
 
   private static final String FLYWAY_SCHEMA = "flyway";
 
@@ -131,12 +132,25 @@ class RuntimePrivilegesEndToEndTests {
     );
 
     registry.add(
+        "spring.datasource.hikari.schema",
+        () -> CORE_SCHEMA
+    );
+
+    registry.add(
         "spring.flyway.url",
         () -> requiredEnv("PRIVILEGE_TEST_DB_URL")
     );
     registry.add(
         "spring.flyway.default-schema",
         () -> FLYWAY_SCHEMA
+    );
+    registry.add(
+        "spring.flyway.schemas",
+        () -> FLYWAY_SCHEMA
+    );
+    registry.add(
+        "spring.flyway.create-schemas",
+        () -> "false"
     );
     registry.add(
         "spring.flyway.user",
@@ -227,7 +241,7 @@ class RuntimePrivilegesEndToEndTests {
 
   @Test
   @DisplayName("Flyway callback keeps migration privileges finalized after application startup")
-  void shouldKeepMigratorLegacyPrivilegesFinalizedAfterStartup() {
+  void shouldKeepMigratorCorePrivilegesFinalizedAfterStartup() {
     String migratorUser = requiredEnv("PRIVILEGE_TEST_MIGRATOR_USER");
     String appUser = requiredEnv("PRIVILEGE_TEST_APP_USER");
 
