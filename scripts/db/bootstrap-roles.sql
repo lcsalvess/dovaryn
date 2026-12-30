@@ -546,12 +546,13 @@ COMMIT;
 --
 -- The Flyway history table may currently reside in:
 --   - flyway: dedicated metadata schema;
---   - dovaryn_core: legacy application schema name before V37;
---   - core: application schema name after V37;
---   - public: legacy location before the schema preparation scripts.
+--   - dovaryn_core: legacy application schema before V37;
+--   - public: legacy location before schema preparation.
 --
--- Multiple history tables indicate an inconsistent database state
--- and must be reconciled manually.
+-- Multiple history tables, or a history table stored in core,
+-- indicate an inconsistent database state and require
+-- manual reconciliation.
+--
 
 DO
 $$

@@ -32,6 +32,7 @@ import static com.lcsalvess.dovaryn.specialized.database.support.legacy.FlywayHi
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lcsalvess.dovaryn.specialized.database.support.legacy.DatabaseDataAssertions.AuditEventSnapshot;
@@ -387,7 +388,77 @@ class LegacyDatabaseUpgradeTests {
       );
 
       // -----------------------------------------------------------
-      // Phase 4: apply V35, V36, V37 and the final afterMigrate callback.
+      // Phase 4: apply V35 and V36, stopping before the schema rename.
+      // -----------------------------------------------------------
+
+      migrateIntermediateVersions(
+          databaseUrl,
+          MIGRATOR,
+          credentials.migratorPassword(),
+          FLYWAY_SCHEMA,
+          SYSTEM_MIGRATION_IDENTITY_VERSION
+      );
+
+      assertFalse(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V37 must remain pending before the history relocation."
+      );
+
+      // -----------------------------------------------------------
+      // Phase 5: relocate metadata from a legacy dovaryn_core database.
+      // -----------------------------------------------------------
+
+      final List<MigrationHistorySnapshot> expectedHistory =
+          capture(admin, FLYWAY_SCHEMA);
+
+      // Reproduce a database at V36 that keeps its Flyway history in the
+      // application schema and has no dedicated metadata schema yet.
+      simulateLegacyMetadataLocation(
+          admin,
+          FLYWAY_SCHEMA,
+          LEGACY_CORE_SCHEMA
+      );
+
+      try (Statement statement = admin.createStatement()) {
+        statement.execute("DROP SCHEMA " + FLYWAY_SCHEMA);
+      }
+
+      assertHistoryLocation(admin, LEGACY_CORE_SCHEMA);
+
+      // Follow the documented sequence: bootstrap first, then relocate.
+      executeSqlScript(
+          "scripts/db/bootstrap-roles.sql",
+          database,
+          credentials.adminUsername(),
+          credentials.adminPassword()
+      );
+
+      // The second relocation verifies that rerunning the script is safe.
+      for (int run = 1; run <= 2; run++) {
+        executeSqlScript(
+            "scripts/db/move-flyway-history-to-metadata-schema.sql",
+            database,
+            credentials.adminUsername(),
+            credentials.adminPassword()
+        );
+
+        assertHistoryLocation(admin, FLYWAY_SCHEMA);
+
+        assertUnchanged(
+            admin,
+            expectedHistory,
+            FLYWAY_SCHEMA
+        );
+      }
+
+      assertEquals(
+          MIGRATOR,
+          relationOwner(admin, FLYWAY_SCHEMA + ".flyway_schema_history"),
+          "The relocated history table must remain owned by the migrator."
+      );
+
+      // -----------------------------------------------------------
+      // Phase 6: apply V37 and the final afterMigrate callback.
       // -----------------------------------------------------------
 
       migrateFinalVersion(
@@ -419,7 +490,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       // -----------------------------------------------------------
-      // Phase 5: verify history, data and object placement.
+      // Phase 7: verify history, data and object placement.
       // -----------------------------------------------------------
 
       assertBaselinePreserved(
@@ -459,7 +530,7 @@ class LegacyDatabaseUpgradeTests {
       assertSystemMigrationIdentityWasHardened(admin, CORE_SCHEMA);
 
       // -----------------------------------------------------------
-      // Phase 6: verify final ownership and privileges.
+      // Phase 8: verify final ownership and privileges.
       // -----------------------------------------------------------
 
       assertEquals(
@@ -527,7 +598,7 @@ class LegacyDatabaseUpgradeTests {
       assertNextEmployeeIdFunctionIsSecured(admin, CORE_SCHEMA);
 
       // -----------------------------------------------------------
-      // Phase 7: verify actual runtime database access.
+      // Phase 9: verify actual runtime database access.
       // -----------------------------------------------------------
 
       try (Connection app = DriverManager.getConnection(
@@ -540,68 +611,36 @@ class LegacyDatabaseUpgradeTests {
       }
 
       // -----------------------------------------------------------
-      // Phase 8: verify post-migration Flyway metadata relocation.
+      // Phase 10: reject Flyway history stored in core.
       // -----------------------------------------------------------
 
-      final List<MigrationHistorySnapshot> expectedHistory =
+      final List<MigrationHistorySnapshot> finalHistory =
           capture(admin, FLYWAY_SCHEMA);
 
-      // Reproduce a database whose Flyway history is stored in the
-      // application schema instead of the dedicated metadata schema.
       simulateLegacyMetadataLocation(
           admin,
           FLYWAY_SCHEMA,
           CORE_SCHEMA
       );
 
+      AssertionError failure = assertThrows(
+          AssertionError.class,
+          () -> executeSqlScript(
+              "scripts/db/move-flyway-history-to-metadata-schema.sql",
+              database,
+              credentials.adminUsername(),
+              credentials.adminPassword()
+          )
+      );
+
+      assertTrue(
+          failure.getMessage().contains("Unsupported Flyway history location"),
+          "The relocation must fail because of the history location."
+      );
+
+      // The rejected run must leave the history untouched.
       assertHistoryLocation(admin, CORE_SCHEMA);
-
-      executeSqlScript(
-          "scripts/db/move-flyway-history-to-metadata-schema.sql",
-          database,
-          credentials.adminUsername(),
-          credentials.adminPassword()
-      );
-
-      assertHistoryLocation(admin, FLYWAY_SCHEMA);
-
-      assertUnchanged(
-          admin,
-          expectedHistory,
-          FLYWAY_SCHEMA
-      );
-
-      assertEquals(
-          MIGRATOR,
-          relationOwner(admin, FLYWAY_SCHEMA + ".flyway_schema_history"),
-          "The relocated history table must remain owned by the migrator."
-      );
-
-      // Running the script again must be safe and preserve the history.
-      executeSqlScript(
-          "scripts/db/move-flyway-history-to-metadata-schema.sql",
-          database,
-          credentials.adminUsername(),
-          credentials.adminPassword()
-      );
-
-      assertHistoryLocation(admin, FLYWAY_SCHEMA);
-
-      assertUnchanged(
-          admin,
-          expectedHistory,
-          FLYWAY_SCHEMA
-      );
-
-      assertFalse(
-          hasSchemaPrivilege(admin, APP, FLYWAY_SCHEMA, "USAGE"),
-          "The runtime role must not gain USAGE on flyway after relocation."
-      );
-
-      assertFalse(
-          hasSchemaPrivilege(admin, APP, FLYWAY_SCHEMA, "CREATE"),
-          "The runtime role must not gain CREATE on flyway after relocation."
-      );
+      assertUnchanged(admin, finalHistory, CORE_SCHEMA);
     }
   }
 
