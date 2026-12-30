@@ -18,8 +18,11 @@
 --   - core: databases migrated through V37 or later.
 --
 -- The supported history locations are:
---   - <application_schema>.flyway_schema_history
 --   - flyway.flyway_schema_history
+--   - dovaryn_core.flyway_schema_history, only before V37
+--
+-- History inside core is rejected: V37 requires it to already be in flyway,
+-- and bootstrap-roles.sql does not accept that state.
 --
 -- The destination is flyway.flyway_schema_history.
 -- If the history is already in flyway, the script is idempotent and only
@@ -133,9 +136,8 @@ $relocate_post_v35_flyway_history$
         END IF;
 
         -- Find every non-system relation using the Flyway history table name.
-        -- Exactly one relation must exist, and it must be in the active
-        -- application schema or already in flyway. A public or unexpected
-        -- location is rejected.
+        -- Exactly one relation must exist, and it must be in flyway or, only
+        -- before V37, in dovaryn_core. Any other location is rejected.
         SELECT pg_catalog.count(*),
                pg_catalog.min(namespace.nspname)
         INTO
@@ -151,7 +153,7 @@ $relocate_post_v35_flyway_history$
 
         IF v_history_count = 0 THEN
             RAISE EXCEPTION
-                'Flyway history table was not found in application schema % or flyway.',
+                'Flyway history table was not found. Application schema: %.',
                 v_application_schema;
         END IF;
 
@@ -161,11 +163,13 @@ $relocate_post_v35_flyway_history$
                 v_history_count;
         END IF;
 
-        IF v_history_schema NOT IN (v_application_schema, 'flyway') THEN
+        IF v_history_schema <> 'flyway'
+            AND NOT (v_application_schema = 'dovaryn_core'
+                AND v_history_schema = 'dovaryn_core') THEN
             RAISE EXCEPTION
-                'Post-V35 Flyway history must be in application schema % or flyway; found schema %.',
-                v_application_schema,
-                v_history_schema;
+                'Unsupported Flyway history location: schema % (application schema %). Expected flyway, or dovaryn_core before V37.',
+                v_history_schema,
+                v_application_schema;
         END IF;
 
         SELECT relation.relkind::TEXT,

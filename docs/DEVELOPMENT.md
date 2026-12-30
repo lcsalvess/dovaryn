@@ -620,7 +620,7 @@ export PRIVILEGE_TEST_APP_PASSWORD=...
 
 Use passwords configured specifically for this throwaway test database. Do not reuse production credentials.
 
-`LegacyDatabaseUpgradeTests` validates the database upgrade path using dedicated legacy database fixtures. It applies V20–V34 first, then V35, V36, V37, and the final privilege callback. It verifies the migration history, object ownership and placement, the existence of `core.trim_java(TEXT)`, the hardened `system_migration` identity, all five validated constraints relevant to the reserved identity and credential policy (including the updated V11 and V15 constraints), the identity protection trigger, and the final runtime privileges. It also moves the history back to `core` and verifies that `move-flyway-history-to-metadata-schema.sql` relocates it unchanged and can be run again.
+`LegacyDatabaseUpgradeTests` validates the database upgrade path using dedicated legacy database fixtures. It applies V20–V34 first, then V35 and V36, then V37 and the final privilege callback. It verifies the migration history, object ownership and placement, the existence of `core.trim_java(TEXT)`, the hardened `system_migration` identity, all five validated constraints relevant to the reserved identity and credential policy (including the updated V11 and V15 constraints), the identity protection trigger, and the final runtime privileges. Before V37, it moves the history back to `dovaryn_core`, reruns `bootstrap-roles.sql`, and verifies that `move-flyway-history-to-metadata-schema.sql` relocates it unchanged and can be run again. After V37, it verifies that the script rejects history stored in `core`.
 
 ### Running the tests
 
