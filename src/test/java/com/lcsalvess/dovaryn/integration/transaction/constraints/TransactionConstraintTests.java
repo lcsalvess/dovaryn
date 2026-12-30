@@ -324,7 +324,7 @@ class TransactionConstraintTests
         """
         SELECT COUNT(*)
         FROM pg_constraint
-        WHERE conrelid = 'dovaryn_core.transactions'::regclass
+        WHERE conrelid = 'core.transactions'::regclass
           AND contype = 'c'
           AND conname IN (
               'ck_transactions_amount_max',

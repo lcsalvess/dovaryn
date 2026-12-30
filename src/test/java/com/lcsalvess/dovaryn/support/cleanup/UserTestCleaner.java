@@ -15,7 +15,7 @@ public class UserTestCleaner {
   public void deleteHumanUsers() {
     jdbcTemplate.update(
         """
-        DELETE FROM dovaryn_core.users
+        DELETE FROM core.users
         WHERE user_type = 'HUMAN'
         """
     );

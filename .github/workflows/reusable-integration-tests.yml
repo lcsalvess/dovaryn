@@ -211,6 +211,15 @@ jobs:
           createdb -h 127.0.0.1 -U postgres \
             -O dovaryn_tester dovaryn_test
 
+          # Flyway schema creation is disabled by the shared application configuration.
+          # Provision the metadata and legacy application schemas explicitly
+          # before the first migration.
+          psql -h 127.0.0.1 -U postgres -d dovaryn_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE SCHEMA flyway AUTHORIZATION dovaryn_tester;
+          CREATE SCHEMA dovaryn_core AUTHORIZATION dovaryn_tester;
+          SQL
+
           createdb -h 127.0.0.1 -U postgres \
             -O postgres dovaryn_privilege_test
 
@@ -300,7 +309,7 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress test \
             -Dtest=LegacyDatabaseUpgradeTests
 
-      # A skipped class must not be reported as success
+      # A skipped class must not be reported as success.
       - name: Ensure Specialized Tests Ran
         shell: bash
         run: |

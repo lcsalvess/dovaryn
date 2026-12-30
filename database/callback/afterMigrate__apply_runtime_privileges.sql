@@ -151,6 +151,15 @@ $$
                 'Cannot apply runtime privileges before V35 has completed successfully.';
         END IF;
 
+        IF NOT EXISTS (SELECT 1
+                       FROM flyway.flyway_schema_history
+                       WHERE version = '37'
+                         AND type = 'SQL'
+                         AND success) THEN
+            RAISE EXCEPTION
+                'Cannot apply the core runtime privilege policy before V37 has completed successfully.';
+        END IF;
+
         -- ============================================================
         -- SECURITY DEFINER function invariant
         -- ============================================================
@@ -161,14 +170,14 @@ $$
         --   3. a pinned search_path with pg_temp last.
         --
         -- Its sequence reference is schema-qualified:
-        -- dovaryn_core.employee_id_seq.
+        -- core.employee_id_seq.
         --
         -- Fail startup if a future migration changes these properties.
 
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_proc AS p
                        WHERE p.oid = pg_catalog.to_regprocedure(
-                               'dovaryn_core.next_employee_id()'
+                               'core.next_employee_id()'
                                      )
                          AND p.proowner = migrator_oid
                          AND p.prosecdef
@@ -197,33 +206,33 @@ $$
         -- This also catches legacy objects that were not transferred by
         -- scripts/db/transfer-existing-ownership.sql.
         --
-        -- Extension objects installed in dovaryn_core will also be detected.
+        -- Extension objects installed in core will also be detected.
         -- They must not be silently included in this application privilege
         -- reset under a different owner.
 
         IF NOT EXISTS (SELECT 1
                        FROM pg_catalog.pg_namespace AS n
-                       WHERE n.nspname = 'dovaryn_core'
+                       WHERE n.nspname = 'core'
                          AND n.nspowner = migrator_oid) THEN
             RAISE EXCEPTION
-                'Schema dovaryn_core must be owned by dovaryn_migrator.';
+                'Schema core must be owned by dovaryn_migrator.';
         END IF;
 
         IF EXISTS (SELECT 1
                    FROM pg_catalog.pg_class AS c
                             JOIN pg_catalog.pg_namespace AS n
                                  ON n.oid = c.relnamespace
-                   WHERE n.nspname = 'dovaryn_core'
+                   WHERE n.nspname = 'core'
                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
                      AND c.relowner <> migrator_oid)
             OR EXISTS (SELECT 1
                        FROM pg_catalog.pg_proc AS p
                                 JOIN pg_catalog.pg_namespace AS n
                                      ON n.oid = p.pronamespace
-                       WHERE n.nspname = 'dovaryn_core'
+                       WHERE n.nspname = 'core'
                          AND p.proowner <> migrator_oid) THEN
             RAISE EXCEPTION
-                'All dovaryn_core tables, sequences and functions must be owned by dovaryn_migrator.';
+                'All core tables, sequences and functions must be owned by dovaryn_migrator.';
         END IF;
 
         -- ============================================================
@@ -307,6 +316,49 @@ $$
                 'Administrative helper security configuration is invalid. Check dovaryn_admin ownership, SECURITY DEFINER, search_path, EXECUTE privileges, and USAGE/CREATE on the schema for dovaryn_api and PUBLIC.';
         END IF;
 
+        -- The one-time schema rename helper must remain an administrator-owned,
+        -- SECURITY DEFINER function with a pinned search_path and restricted
+        -- EXECUTE grants. It is not part of the runtime API surface.
+
+        IF NOT EXISTS (SELECT 1
+                       FROM pg_catalog.pg_proc AS p
+                                JOIN pg_catalog.pg_namespace AS n
+                                     ON n.oid = p.pronamespace
+                       WHERE p.oid = pg_catalog.to_regprocedure(
+                               'dovaryn_admin.rename_core_schema()'
+                                     )
+                         AND p.proowner = n.nspowner
+                         AND p.proowner <> migrator_oid
+                         AND p.prosecdef
+                         AND COALESCE(
+                               p.proconfig @> ARRAY [
+                                   'search_path=pg_catalog, pg_temp'
+                                   ]::TEXT[],
+                               FALSE
+                             )
+                         AND pg_catalog.has_function_privilege(
+                               'dovaryn_migrator',
+                               p.oid,
+                               'EXECUTE'
+                             )
+                         AND NOT pg_catalog.has_function_privilege(
+                               'dovaryn_api',
+                               p.oid,
+                               'EXECUTE'
+                                 )
+                         AND NOT EXISTS (SELECT 1
+                                         FROM pg_catalog.aclexplode(
+                                                      COALESCE(
+                                                              p.proacl,
+                                                              pg_catalog.acldefault('f', p.proowner)
+                                                      )
+                                              ) AS acl
+                                         WHERE acl.grantee = 0
+                                           AND acl.privilege_type = 'EXECUTE')) THEN
+            RAISE EXCEPTION
+                'Administrative schema rename helper security configuration is invalid.';
+        END IF;
+
         -- ============================================================
         -- Schema privileges
         -- ============================================================
@@ -318,11 +370,11 @@ $$
         -- can be applied by dovaryn_migrator.
 
         REVOKE ALL PRIVILEGES
-            ON SCHEMA dovaryn_core
+            ON SCHEMA core
             FROM PUBLIC, dovaryn_api;
 
         GRANT USAGE
-            ON SCHEMA dovaryn_core
+            ON SCHEMA core
             TO dovaryn_api;
 
         -- ============================================================
@@ -339,15 +391,15 @@ $$
         -- explicitly, not through PUBLIC.
 
         REVOKE ALL PRIVILEGES
-            ON ALL TABLES IN SCHEMA dovaryn_core
+            ON ALL TABLES IN SCHEMA core
             FROM PUBLIC, dovaryn_api;
 
         REVOKE ALL PRIVILEGES
-            ON ALL SEQUENCES IN SCHEMA dovaryn_core
+            ON ALL SEQUENCES IN SCHEMA core
             FROM PUBLIC, dovaryn_api;
 
         REVOKE ALL PRIVILEGES
-            ON ALL FUNCTIONS IN SCHEMA dovaryn_core
+            ON ALL FUNCTIONS IN SCHEMA core
             FROM PUBLIC, dovaryn_api;
 
         -- ============================================================
@@ -356,10 +408,10 @@ $$
 
         GRANT SELECT, INSERT
             ON TABLE
-            dovaryn_core.accounts,
-            dovaryn_core.addresses,
-            dovaryn_core.clients,
-            dovaryn_core.savings_accounts
+            core.accounts,
+            core.addresses,
+            core.clients,
+            core.savings_accounts
             TO dovaryn_api;
 
         -- ============================================================
@@ -367,7 +419,7 @@ $$
         -- ============================================================
 
         GRANT SELECT
-            ON TABLE dovaryn_core.users
+            ON TABLE core.users
             TO dovaryn_api;
 
         -- user_type is deliberately excluded because PostgreSQL supplies
@@ -386,7 +438,7 @@ $$
                       created_at,
                       updated_at
             )
-            ON TABLE dovaryn_core.users
+            ON TABLE core.users
             TO dovaryn_api;
 
         -- Only authentication status, password-related fields and role
@@ -402,7 +454,7 @@ $$
                       updated_at,
                       role
             )
-            ON TABLE dovaryn_core.users
+            ON TABLE core.users
             TO dovaryn_api;
 
         -- ============================================================
@@ -410,7 +462,7 @@ $$
         -- ============================================================
 
         GRANT UPDATE (balance, status)
-            ON TABLE dovaryn_core.accounts
+            ON TABLE core.accounts
             TO dovaryn_api;
 
         -- ============================================================
@@ -418,7 +470,7 @@ $$
         -- ============================================================
 
         GRANT UPDATE (name, email, phone_number)
-            ON TABLE dovaryn_core.clients
+            ON TABLE core.clients
             TO dovaryn_api;
 
         -- ============================================================
@@ -434,7 +486,7 @@ $$
                       street_name,
                       street_number
             )
-            ON TABLE dovaryn_core.addresses
+            ON TABLE core.addresses
             TO dovaryn_api;
 
         -- ============================================================
@@ -445,7 +497,7 @@ $$
                       last_yield_date,
                       last_yield_processed_date
             )
-            ON TABLE dovaryn_core.savings_accounts
+            ON TABLE core.savings_accounts
             TO dovaryn_api;
 
         -- ============================================================
@@ -454,7 +506,7 @@ $$
 
         -- Pessimistic locking is performed exclusively on accounts.
         GRANT SELECT, INSERT
-            ON TABLE dovaryn_core.checking_accounts
+            ON TABLE core.checking_accounts
             TO dovaryn_api;
 
         -- ============================================================
@@ -463,7 +515,7 @@ $$
 
         -- The transaction ledger is append-only for the runtime role.
         GRANT SELECT, INSERT
-            ON TABLE dovaryn_core.transactions
+            ON TABLE core.transactions
             TO dovaryn_api;
 
         -- ============================================================
@@ -471,7 +523,7 @@ $$
         -- ============================================================
 
         GRANT SELECT, INSERT
-            ON TABLE dovaryn_core.audit_events
+            ON TABLE core.audit_events
             TO dovaryn_api;
 
         -- Auxiliary data for paginated audit queries.
@@ -479,8 +531,8 @@ $$
 
         GRANT SELECT, INSERT, DELETE
             ON TABLE
-            dovaryn_core.audit_event_query_snapshots,
-            dovaryn_core.audit_event_query_snapshot_items
+            core.audit_event_query_snapshots,
+            core.audit_event_query_snapshot_items
             TO dovaryn_api;
 
         -- ============================================================
@@ -488,7 +540,7 @@ $$
         -- ============================================================
 
         GRANT SELECT, INSERT, UPDATE, DELETE
-            ON TABLE dovaryn_core.transaction_idempotency_requests
+            ON TABLE core.transaction_idempotency_requests
             TO dovaryn_api;
 
         -- ============================================================
@@ -500,14 +552,14 @@ $$
 
         GRANT USAGE, SELECT
             ON SEQUENCE
-            dovaryn_core.account_number_seq,
-            dovaryn_core.accounts_id_seq,
-            dovaryn_core.addresses_id_seq,
-            dovaryn_core.audit_events_id_seq,
-            dovaryn_core.clients_id_seq,
-            dovaryn_core.transaction_idempotency_requests_id_seq,
-            dovaryn_core.transactions_id_seq,
-            dovaryn_core.users_id_seq
+            core.account_number_seq,
+            core.accounts_id_seq,
+            core.addresses_id_seq,
+            core.audit_events_id_seq,
+            core.clients_id_seq,
+            core.transaction_idempotency_requests_id_seq,
+            core.transactions_id_seq,
+            core.users_id_seq
             TO dovaryn_api;
 
         -- ============================================================
@@ -521,13 +573,13 @@ $$
 
         -- Required for employee ID generation.
         GRANT EXECUTE
-            ON FUNCTION dovaryn_core.next_employee_id()
+            ON FUNCTION core.next_employee_id()
             TO dovaryn_api;
 
         -- Used by CHECK constraints and trigger WHEN expressions
         -- that enforce canonical usernames and reserved identities.
         GRANT EXECUTE
-            ON FUNCTION dovaryn_core.trim_java(TEXT)
+            ON FUNCTION core.trim_java(TEXT)
             TO dovaryn_api;
 
         -- ============================================================
@@ -573,17 +625,38 @@ $$
         -- ============================================================
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA dovaryn_core
+            IN SCHEMA core
             REVOKE ALL PRIVILEGES ON TABLES
             FROM PUBLIC, dovaryn_api;
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA dovaryn_core
+            IN SCHEMA core
             REVOKE ALL PRIVILEGES ON SEQUENCES
             FROM PUBLIC, dovaryn_api;
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA dovaryn_core
+            IN SCHEMA core
+            REVOKE EXECUTE ON FUNCTIONS
+            FROM PUBLIC, dovaryn_api;
+
+        -- ============================================================
+        -- Default privileges: Flyway metadata schema
+        -- ============================================================
+
+        -- Future migration metadata objects must remain private.
+
+        ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
+            IN SCHEMA flyway
+            REVOKE ALL PRIVILEGES ON TABLES
+            FROM PUBLIC, dovaryn_api;
+
+        ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
+            IN SCHEMA flyway
+            REVOKE ALL PRIVILEGES ON SEQUENCES
+            FROM PUBLIC, dovaryn_api;
+
+        ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
+            IN SCHEMA flyway
             REVOKE EXECUTE ON FUNCTIONS
             FROM PUBLIC, dovaryn_api;
 

@@ -35,12 +35,12 @@ import org.junit.jupiter.api.Test;
  * on checking_accounts) would otherwise go unnoticed.
  *
  * <p>Also verifies that application objects reside in the dedicated
- * {@code dovaryn_core} schema and Flyway history resides in the dedicated
+ * {@code core} schema and Flyway history resides in the dedicated
  * {@code flyway} schema, that the runtime role cannot create objects in
  * either schema, and that ledger append-only triggers remain enabled.
  *
  * <p>The {@code afterMigrate} callback automatically invokes a restricted
- * administrative helper after V35 to revoke the migration role's temporary
+ * administrative helper after V37 to revoke the migration role's temporary
  * CREATE privilege on {@code public}. No post-migration administrator action
  * is required.
  *
@@ -51,15 +51,17 @@ import org.junit.jupiter.api.Test;
  *
  * <p>Must run before {@code RuntimePrivilegesEndToEndTests} against the same
  * database. This test verifies migrations from an empty database, including
- * the Flyway session timezone and the transition of application objects to
- * {@code dovaryn_core}, while migration metadata remains in {@code flyway}.
- * The CI job runs both classes in separate steps, in this order.
+ * the Flyway session timezone and the transition of application objects from
+ * {@code dovaryn_core} to {@code core}, while migration metadata remains in
+ * {@code flyway}. The CI job runs both classes in separate steps, in this order.
  */
 class LeastPrivilegeSmokeTests {
 
   private static final String PERMISSION_DENIED = "42501";
 
-  private static final String CORE_SCHEMA = "dovaryn_core";
+  private static final String CORE_SCHEMA = "core";
+
+  private static final String LEGACY_CORE_SCHEMA = "dovaryn_core";
 
   private static final String FLYWAY_SCHEMA = "flyway";
 
@@ -107,7 +109,8 @@ class LeastPrivilegeSmokeTests {
             credentials.migratorPassword()
         )
         .defaultSchema(FLYWAY_SCHEMA)
-        .schemas(FLYWAY_SCHEMA, CORE_SCHEMA)
+        .schemas(FLYWAY_SCHEMA)
+        .createSchemas(false)
         .locations("filesystem:database/migration")
         .callbackLocations(
             "filesystem:database/migration",
@@ -127,6 +130,11 @@ class LeastPrivilegeSmokeTests {
   @DisplayName("Application objects reside only in the dedicated application schema")
   void shouldKeepApplicationObjectsInDedicatedSchema() throws SQLException {
     try (Connection connection = openMigratorConnection()) {
+      assertNull(
+          schemaNameOrNull(connection),
+          "The legacy application schema must no longer exist after V37."
+      );
+
       for (String relation : DEDICATED_SCHEMA_RELATIONS) {
         String target = CORE_SCHEMA + "." + relation;
         String legacy = "public." + relation;
@@ -168,7 +176,7 @@ class LeastPrivilegeSmokeTests {
           () -> "Expected Flyway history in dedicated schema: " + target
       );
 
-      for (String schema : List.of(CORE_SCHEMA, "public")) {
+      for (String schema : List.of(CORE_SCHEMA, LEGACY_CORE_SCHEMA, "public")) {
         String unexpected = schema + ".flyway_schema_history";
 
         assertNull(
@@ -230,15 +238,15 @@ class LeastPrivilegeSmokeTests {
   }
 
   @Test
-  @DisplayName("Migration role retains only the required schema privileges after V35")
-  void shouldFinalizeMigratorLegacySchemaPrivileges() throws SQLException {
+  @DisplayName("Migration role retains only the required schema privileges after V37")
+  void shouldFinalizeMigratorCoreSchemaPrivileges() throws SQLException {
     String sql =
         """
         SELECT
             EXISTS (
                 SELECT 1
                 FROM %s.flyway_schema_history
-                WHERE version = '35'
+                WHERE version = '37'
                   AND success
             ),
             has_schema_privilege(current_user, '%s', 'CREATE'),
@@ -258,7 +266,7 @@ class LeastPrivilegeSmokeTests {
 
       assertTrue(resultSet.next());
 
-      assertTrue(resultSet.getBoolean(1), "V35 must be successfully applied.");
+      assertTrue(resultSet.getBoolean(1), "V37 must be successfully applied.");
 
       assertTrue(
           resultSet.getBoolean(2),
@@ -277,7 +285,7 @@ class LeastPrivilegeSmokeTests {
 
       assertFalse(
           resultSet.getBoolean(5),
-          "Migrator must not retain CREATE on public after V35."
+          "Migrator must not retain CREATE on public after V37."
       );
     }
   }
@@ -394,13 +402,13 @@ class LeastPrivilegeSmokeTests {
             FROM generate_series(1, 32) AS code_points(code_point)
         )
         SELECT
-            dovaryn_core.trim_java(
+            core.trim_java(
                 leading_chars || 'value' || trailing_chars
             ),
-            dovaryn_core.trim_java(
+            core.trim_java(
                 'left' || chr(9) || 'right'
             ),
-            dovaryn_core.trim_java(
+            core.trim_java(
                 chr(33) || 'value' || chr(33)
             )
         FROM boundary_chars
@@ -462,28 +470,28 @@ class LeastPrivilegeSmokeTests {
   void shouldAllowRuntimeOperations() {
     List<String> allowed = List.of(
         // SELECT privileges
-        "SELECT 1 FROM dovaryn_core.accounts LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.addresses LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.audit_events LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.audit_event_query_snapshots LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.audit_event_query_snapshot_items LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.checking_accounts LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.clients LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.savings_accounts LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.transactions LIMIT 1",
-        "SELECT 1 FROM dovaryn_core.users LIMIT 1",
+        "SELECT 1 FROM core.accounts LIMIT 1",
+        "SELECT 1 FROM core.addresses LIMIT 1",
+        "SELECT 1 FROM core.audit_events LIMIT 1",
+        "SELECT 1 FROM core.audit_event_query_snapshots LIMIT 1",
+        "SELECT 1 FROM core.audit_event_query_snapshot_items LIMIT 1",
+        "SELECT 1 FROM core.checking_accounts LIMIT 1",
+        "SELECT 1 FROM core.clients LIMIT 1",
+        "SELECT 1 FROM core.savings_accounts LIMIT 1",
+        "SELECT 1 FROM core.transactions LIMIT 1",
+        "SELECT 1 FROM core.users LIMIT 1",
 
         // Accounts: permitted UPDATE columns
-        "UPDATE dovaryn_core.accounts "
+        "UPDATE core.accounts "
             + "SET balance = balance, status = status WHERE false",
 
         // Clients: permitted UPDATE columns
-        "UPDATE dovaryn_core.clients "
+        "UPDATE core.clients "
             + "SET name = name, email = email, phone_number = phone_number "
             + "WHERE false",
 
         // Addresses: permitted UPDATE columns
-        "UPDATE dovaryn_core.addresses SET "
+        "UPDATE core.addresses SET "
             + "city = city, "
             + "complement = complement, "
             + "neighborhood = neighborhood, "
@@ -494,14 +502,14 @@ class LeastPrivilegeSmokeTests {
             + "WHERE false",
 
         // Savings accounts: permitted UPDATE columns
-        "UPDATE dovaryn_core.savings_accounts "
+        "UPDATE core.savings_accounts "
             + "SET last_yield_date = last_yield_date, "
             + "last_yield_processed_date = last_yield_processed_date "
             + "WHERE false",
 
         // Users: permitted UPDATE columns.
         // full_name is intentionally excluded after the legacy backfill.
-        "UPDATE dovaryn_core.users "
+        "UPDATE core.users "
             + "SET password = password, "
             + "active = active, "
             + "token_version = token_version, "
@@ -510,22 +518,22 @@ class LeastPrivilegeSmokeTests {
             + "WHERE false",
 
         // Employee ID generation: function execution is permitted.
-        "SELECT dovaryn_core.next_employee_id()",
+        "SELECT core.next_employee_id()",
 
         // Username normalization helper: function execution is permitted.
-        "SELECT dovaryn_core.trim_java('  privilege-probe  ')",
+        "SELECT core.trim_java('  privilege-probe  ')",
 
         // Audit query snapshots: permitted DELETE operations
-        "DELETE FROM dovaryn_core.audit_event_query_snapshots WHERE false",
-        "DELETE FROM dovaryn_core.audit_event_query_snapshot_items WHERE false",
+        "DELETE FROM core.audit_event_query_snapshots WHERE false",
+        "DELETE FROM core.audit_event_query_snapshot_items WHERE false",
 
         // Idempotency records
-        "UPDATE dovaryn_core.transaction_idempotency_requests "
+        "UPDATE core.transaction_idempotency_requests "
             + "SET created_at = created_at WHERE false",
-        "DELETE FROM dovaryn_core.transaction_idempotency_requests WHERE false",
+        "DELETE FROM core.transaction_idempotency_requests WHERE false",
 
         // Sequence access
-        "SELECT nextval('dovaryn_core.account_number_seq')"
+        "SELECT nextval('core.account_number_seq')"
     );
 
     for (String sql : allowed) {
@@ -614,55 +622,55 @@ class LeastPrivilegeSmokeTests {
   void shouldDenyOperationsOutsidePolicy() {
     List<String> denied = List.of(
         // Financial and audit history are append-only
-        "DELETE FROM dovaryn_core.transactions WHERE false",
-        "UPDATE dovaryn_core.transactions SET amount = amount WHERE false",
-        "DELETE FROM dovaryn_core.audit_events WHERE false",
-        "UPDATE dovaryn_core.audit_events SET outcome = outcome WHERE false",
+        "DELETE FROM core.transactions WHERE false",
+        "UPDATE core.transactions SET amount = amount WHERE false",
+        "DELETE FROM core.audit_events WHERE false",
+        "UPDATE core.audit_events SET outcome = outcome WHERE false",
 
         // Audit query snapshots: UPDATE and TRUNCATE are not permitted.
-        "UPDATE dovaryn_core.audit_event_query_snapshots "
+        "UPDATE core.audit_event_query_snapshots "
             + "SET expires_at = expires_at WHERE false",
-        "UPDATE dovaryn_core.audit_event_query_snapshot_items "
+        "UPDATE core.audit_event_query_snapshot_items "
             + "SET position = position WHERE false",
-        "TRUNCATE TABLE dovaryn_core.audit_event_query_snapshots, "
-            + "dovaryn_core.audit_event_query_snapshot_items",
+        "TRUNCATE TABLE core.audit_event_query_snapshots, "
+            + "core.audit_event_query_snapshot_items",
 
         // Physical deletion is forbidden
-        "DELETE FROM dovaryn_core.accounts WHERE false",
-        "DELETE FROM dovaryn_core.users WHERE false",
-        "DELETE FROM dovaryn_core.clients WHERE false",
-        "DELETE FROM dovaryn_core.checking_accounts WHERE false",
+        "DELETE FROM core.accounts WHERE false",
+        "DELETE FROM core.users WHERE false",
+        "DELETE FROM core.clients WHERE false",
+        "DELETE FROM core.checking_accounts WHERE false",
 
         // TRUNCATE is a separate privilege from DELETE
-        "TRUNCATE TABLE dovaryn_core.transactions",
-        "TRUNCATE TABLE dovaryn_core.audit_events",
-        "TRUNCATE TABLE dovaryn_core.accounts CASCADE",
+        "TRUNCATE TABLE core.transactions",
+        "TRUNCATE TABLE core.audit_events",
+        "TRUNCATE TABLE core.accounts CASCADE",
 
         // Physical deletion of the remaining business tables
-        "DELETE FROM dovaryn_core.addresses WHERE false",
-        "DELETE FROM dovaryn_core.savings_accounts WHERE false",
+        "DELETE FROM core.addresses WHERE false",
+        "DELETE FROM core.savings_accounts WHERE false",
 
         // Forbidden UPDATE columns
-        "UPDATE dovaryn_core.accounts SET id = id WHERE false",
-        "UPDATE dovaryn_core.accounts SET client_id = client_id WHERE false",
-        "UPDATE dovaryn_core.accounts SET account_number = account_number WHERE false",
-        "UPDATE dovaryn_core.accounts SET account_digit = account_digit WHERE false",
-        "UPDATE dovaryn_core.accounts SET account_type = account_type WHERE false",
-        "UPDATE dovaryn_core.clients SET cpf = cpf WHERE false",
-        "UPDATE dovaryn_core.clients SET address_id = address_id WHERE false",
-        "UPDATE dovaryn_core.addresses SET id = id WHERE false",
-        "UPDATE dovaryn_core.savings_accounts SET id = id WHERE false",
-        "UPDATE dovaryn_core.users SET username = username WHERE false",
-        "UPDATE dovaryn_core.users SET email = email WHERE false",
-        "UPDATE dovaryn_core.users SET full_name = full_name WHERE false",
-        "UPDATE dovaryn_core.users SET created_at = created_at WHERE false",
-        "UPDATE dovaryn_core.users SET employee_id = employee_id WHERE false",
-        "UPDATE dovaryn_core.users SET user_type = user_type WHERE false",
-        "UPDATE dovaryn_core.checking_accounts SET id = id WHERE false",
+        "UPDATE core.accounts SET id = id WHERE false",
+        "UPDATE core.accounts SET client_id = client_id WHERE false",
+        "UPDATE core.accounts SET account_number = account_number WHERE false",
+        "UPDATE core.accounts SET account_digit = account_digit WHERE false",
+        "UPDATE core.accounts SET account_type = account_type WHERE false",
+        "UPDATE core.clients SET cpf = cpf WHERE false",
+        "UPDATE core.clients SET address_id = address_id WHERE false",
+        "UPDATE core.addresses SET id = id WHERE false",
+        "UPDATE core.savings_accounts SET id = id WHERE false",
+        "UPDATE core.users SET username = username WHERE false",
+        "UPDATE core.users SET email = email WHERE false",
+        "UPDATE core.users SET full_name = full_name WHERE false",
+        "UPDATE core.users SET created_at = created_at WHERE false",
+        "UPDATE core.users SET employee_id = employee_id WHERE false",
+        "UPDATE core.users SET user_type = user_type WHERE false",
+        "UPDATE core.checking_accounts SET id = id WHERE false",
 
         // Explicit user_type insertion is forbidden.
         """
-            INSERT INTO dovaryn_core.users (
+            INSERT INTO core.users (
                 employee_id,
                 full_name,
                 username,
@@ -691,13 +699,13 @@ class LeastPrivilegeSmokeTests {
         """,
 
         // Direct employee sequence access is forbidden.
-        "SELECT nextval('dovaryn_core.employee_id_seq')",
+        "SELECT nextval('core.employee_id_seq')",
 
         // Flyway metadata is reserved for the migration role.
         "SELECT 1 FROM flyway.flyway_schema_history LIMIT 1",
 
         // Runtime cannot create objects in application, metadata, or public schemas.
-        "CREATE TABLE dovaryn_core.privilege_smoke_probe (id integer)",
+        "CREATE TABLE core.privilege_smoke_probe (id integer)",
         "CREATE TABLE flyway.privilege_smoke_probe (id integer)",
         "CREATE TABLE public.privilege_smoke_probe (id integer)",
 
@@ -735,7 +743,8 @@ class LeastPrivilegeSmokeTests {
             credentials.migratorPassword()
         )
         .defaultSchema(FLYWAY_SCHEMA)
-        .schemas(FLYWAY_SCHEMA, CORE_SCHEMA)
+        .schemas(FLYWAY_SCHEMA)
+        .createSchemas(false)
         .locations("filesystem:database/migration")
         .callbackLocations(
             "filesystem:database/migration",
@@ -867,7 +876,7 @@ class LeastPrivilegeSmokeTests {
         FROM pg_trigger
         WHERE tgrelid = '%s.transactions'::regclass
           AND NOT tgisinternal
-          AND tgenabled = 'O'
+          AND tgenabled IN ('O', 'A')
         """.formatted(CORE_SCHEMA);
 
     List<String> enabled = new ArrayList<>();
@@ -904,6 +913,21 @@ class LeastPrivilegeSmokeTests {
         credentials.appUsername(),
         credentials.appPassword()
     );
+  }
+
+  private static String schemaNameOrNull(
+      Connection connection
+  ) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement(
+        "SELECT to_regnamespace(?)::text"
+    )) {
+      statement.setString(1, LeastPrivilegeSmokeTests.LEGACY_CORE_SCHEMA);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next());
+        return resultSet.getString(1);
+      }
+    }
   }
 
   private static String relationNameOrNull(
@@ -1095,7 +1119,7 @@ class LeastPrivilegeSmokeTests {
                 )
             ) AS acl
             WHERE p.oid = pg_catalog.to_regprocedure(
-                'dovaryn_core.trim_java(text)'
+                'core.trim_java(text)'
             )
               AND acl.grantee = 0
               AND acl.privilege_type = 'EXECUTE'

@@ -38,7 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 @DisplayName("System migration identity database constraints")
 class SystemMigrationIdentityTests {
 
-  private static final String CORE_SCHEMA = "dovaryn_core";
+  private static final String CORE_SCHEMA = "core";
 
   private static final String SYSTEM_MIGRATION_USERNAME =
       "system_migration";

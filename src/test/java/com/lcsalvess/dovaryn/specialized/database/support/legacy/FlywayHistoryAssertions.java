@@ -38,6 +38,7 @@ public final class FlywayHistoryAssertions {
   private static final List<String> TRACKED_SCHEMAS = List.of(
       "public",
       "dovaryn_core",
+      "core",
       FLYWAY_SCHEMA
   );
 

@@ -39,7 +39,7 @@ public final class DatabaseRuntimeAssertions {
     String sql =
         """
         SELECT count(*)
-        FROM dovaryn_core.accounts
+        FROM core.accounts
         """;
 
     try (Statement statement = connection.createStatement();

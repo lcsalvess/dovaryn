@@ -40,6 +40,8 @@ import com.lcsalvess.dovaryn.specialized.database.support.legacy.DatabaseTestEnv
 import com.lcsalvess.dovaryn.specialized.database.support.legacy.FlywayHistoryAssertions.MigrationHistorySnapshot;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +59,9 @@ class LegacyDatabaseUpgradeTests {
   private static final String DATABASE_NAME =
       "dovaryn_legacy_upgrade_ci";
 
-  private static final String CORE_SCHEMA = "dovaryn_core";
+  private static final String LEGACY_CORE_SCHEMA = "dovaryn_core";
+
+  private static final String CORE_SCHEMA = "core";
 
   private static final String FLYWAY_SCHEMA = "flyway";
 
@@ -75,7 +79,11 @@ class LegacyDatabaseUpgradeTests {
 
   private static final int LEGACY_BASELINE = 19;
 
-  private static final int FINAL_VERSION = 36;
+  private static final int APPLICATION_SCHEMA_MOVE_VERSION = 35;
+
+  private static final int SYSTEM_MIGRATION_IDENTITY_VERSION = 36;
+
+  private static final int FINAL_VERSION = 37;
 
   private static final List<String> ROLES = List.of(
       LEGACY_OWNER,
@@ -153,15 +161,27 @@ class LegacyDatabaseUpgradeTests {
         statement.execute("SET standard_conforming_strings = on");
       }
 
+      // Both application schema names must be absent before provisioning.
+      assertNull(
+          schemaNameOrNull(admin, LEGACY_CORE_SCHEMA),
+          "The legacy application schema must not already exist."
+      );
+
+      assertNull(
+          schemaNameOrNull(admin, CORE_SCHEMA),
+          "The target application schema must not already exist."
+      );
+
       assertDatabaseIsEmpty(
           admin,
-          CORE_SCHEMA,
+          LEGACY_CORE_SCHEMA,
           FLYWAY_SCHEMA,
           ADMIN_SCHEMA,
           TABLES,
           SEQUENCES,
           FUNCTIONS
       );
+
       assertRolesAreAvailable(admin, ROLES);
 
       createLegacyRoles(
@@ -296,13 +316,18 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, 35),
+          migrationSucceeded(admin, APPLICATION_SCHEMA_MOVE_VERSION),
           "V35 must not be applied during database preparation."
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, SYSTEM_MIGRATION_IDENTITY_VERSION),
           "V36 must not be applied during database preparation."
+      );
+
+      assertFalse(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V37 must not be applied during database preparation."
       );
 
       // -----------------------------------------------------------
@@ -314,7 +339,6 @@ class LegacyDatabaseUpgradeTests {
           MIGRATOR,
           credentials.migratorPassword(),
           FLYWAY_SCHEMA,
-          CORE_SCHEMA,
           34
       );
 
@@ -324,13 +348,18 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertFalse(
-          migrationSucceeded(admin, 35),
+          migrationSucceeded(admin, APPLICATION_SCHEMA_MOVE_VERSION),
           "V35 must remain pending until the final migration phase."
       );
 
       assertFalse(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, SYSTEM_MIGRATION_IDENTITY_VERSION),
           "V36 must remain pending until the final migration phase."
+      );
+
+      assertFalse(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V37 must remain pending until the final migration phase."
       );
 
       assertEquals(
@@ -340,8 +369,13 @@ class LegacyDatabaseUpgradeTests {
       );
 
       assertNull(
-          relationOwnerOrNull(admin, CORE_SCHEMA + ".accounts"),
+          relationOwnerOrNull(admin, LEGACY_CORE_SCHEMA + ".accounts"),
           "V35 must be responsible for moving application tables."
+      );
+
+      assertNull(
+          relationOwnerOrNull(admin, CORE_SCHEMA + ".accounts"),
+          "The final application schema must not exist before V37."
       );
 
       // The audit row must also remain in the legacy schema until V35.
@@ -353,7 +387,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       // -----------------------------------------------------------
-      // Phase 4: apply V35, V36 and the final afterMigrate callback.
+      // Phase 4: apply V35, V36, V37 and the final afterMigrate callback.
       // -----------------------------------------------------------
 
       migrateFinalVersion(
@@ -361,18 +395,27 @@ class LegacyDatabaseUpgradeTests {
           MIGRATOR,
           credentials.migratorPassword(),
           FLYWAY_SCHEMA,
-          CORE_SCHEMA,
           FINAL_VERSION
       );
 
       assertTrue(
-          migrationSucceeded(admin, 35),
+          migrationSucceeded(admin, APPLICATION_SCHEMA_MOVE_VERSION),
           "V35 must be successfully recorded."
       );
 
       assertTrue(
-          migrationSucceeded(admin, FINAL_VERSION),
+          migrationSucceeded(admin, SYSTEM_MIGRATION_IDENTITY_VERSION),
           "V36 must be successfully recorded."
+      );
+
+      assertTrue(
+          migrationSucceeded(admin, FINAL_VERSION),
+          "V37 must be successfully recorded."
+      );
+
+      assertNull(
+          schemaNameOrNull(admin, LEGACY_CORE_SCHEMA),
+          "V37 must rename dovaryn_core to core."
       );
 
       // -----------------------------------------------------------
@@ -433,7 +476,7 @@ class LegacyDatabaseUpgradeTests {
 
       assertTrue(
           hasSchemaPrivilege(admin, MIGRATOR, CORE_SCHEMA, "CREATE"),
-          "The migrator must retain CREATE on dovaryn_core."
+          "The migrator must retain CREATE on core."
       );
 
       assertTrue(
@@ -453,12 +496,12 @@ class LegacyDatabaseUpgradeTests {
 
       assertTrue(
           hasSchemaPrivilege(admin, APP, CORE_SCHEMA, "USAGE"),
-          "The runtime role must have USAGE on dovaryn_core."
+          "The runtime role must have USAGE on core."
       );
 
       assertFalse(
           hasSchemaPrivilege(admin, APP, CORE_SCHEMA, "CREATE"),
-          "The runtime role must not create objects in dovaryn_core."
+          "The runtime role must not create objects in core."
       );
 
       assertFalse(
@@ -497,14 +540,14 @@ class LegacyDatabaseUpgradeTests {
       }
 
       // -----------------------------------------------------------
-      // Phase 8: verify post-V35 Flyway metadata relocation.
+      // Phase 8: verify post-migration Flyway metadata relocation.
       // -----------------------------------------------------------
 
       final List<MigrationHistorySnapshot> expectedHistory =
           capture(admin, FLYWAY_SCHEMA);
 
-      // Reproduce a database that already reached V35 but still
-      // stores Flyway history in the application schema.
+      // Reproduce a database whose Flyway history is stored in the
+      // application schema instead of the dedicated metadata schema.
       simulateLegacyMetadataLocation(
           admin,
           FLYWAY_SCHEMA,
@@ -559,6 +602,22 @@ class LegacyDatabaseUpgradeTests {
           hasSchemaPrivilege(admin, APP, FLYWAY_SCHEMA, "CREATE"),
           "The runtime role must not gain CREATE on flyway after relocation."
       );
+    }
+  }
+
+  private static String schemaNameOrNull(
+      Connection connection,
+      String schema
+  ) throws Exception {
+    try (PreparedStatement statement = connection.prepareStatement(
+        "SELECT to_regnamespace(?)::text"
+    )) {
+      statement.setString(1, schema);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next());
+        return resultSet.getString(1);
+      }
     }
   }
 }
