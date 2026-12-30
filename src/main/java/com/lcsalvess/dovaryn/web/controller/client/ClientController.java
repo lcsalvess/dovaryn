@@ -104,9 +104,9 @@ public class ClientController {
       summary = "Get clients",
       description =
           """
-              Retrieves clients using pagination and an optional name filter.
-              The default page size is 10, and the default sort order is
-              ascending by ID. The maximum page size is 100.
+          Retrieves clients using pagination and an optional name filter.
+          The default page size is 10, and the default sort order is
+          ascending by ID. The maximum page size is 100.
           """
   )
   @SortableBy(
