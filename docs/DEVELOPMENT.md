@@ -583,11 +583,11 @@ The GitHub Actions workflow uses a dedicated `dovaryn_tester` user and a separat
 
 ### Specialized database privilege tests
 
-The runtime role's least-privilege grants are verified by `LeastPrivilegeSmokeTests`, and application flows are exercised under that role by `RuntimePrivilegesEndToEndTests`.
+The runtime role's least-privilege grants are verified by the least-privilege smoke test suite (`*SmokeTests`), and application flows are exercised under that role by `RuntimePrivilegesEndToEndTests`.
 
 Both tests use dedicated `PRIVILEGE_TEST_*` environment variables.
 
-`LeastPrivilegeSmokeTests` does not start the Spring application context. It creates Flyway instances programmatically to migrate the privilege-test database and verify the runtime role's permissions. Its Flyway configuration includes `filesystem:database/migration` and `filesystem:database/callback`, allowing the test to verify the production privilege callback as well. It verifies that `dovaryn_api` can execute `core.trim_java(TEXT)` and `operations.delete_expired_job_executions(BIGINT)`, that `PUBLIC` cannot execute either function, that the runtime role cannot directly delete or truncate job history or modify `finished_at`, that the database rejects a cleanup retention below 14 days, that `trim_java(TEXT)` matches Java's `String.trim()` behavior for the tested character boundaries, and that the runtime role cannot directly execute the identity, ledger, or operations trigger functions.
+The least-privilege smoke test suite (`*SmokeTests`) does not start the Spring application context. Through `AbstractLeastPrivilegeSmokeTest`, it creates Flyway instances programmatically (with `filesystem:database/migration` and `filesystem:database/callback`) to migrate the privilege-test database once per JVM and validate the production privilege callback. It verifies that `dovaryn_api` can execute `core.trim_java(TEXT)` and `operations.delete_expired_job_executions(BIGINT)`, that `PUBLIC` cannot execute either function, that the runtime role cannot directly delete or truncate job history or modify `finished_at`, that the database rejects a cleanup retention below 14 days, that `trim_java(TEXT)` matches Java's `String.trim()` behavior for the tested character boundaries, and that the runtime role cannot directly execute the identity, ledger, or operations trigger functions.
 
 `RuntimePrivilegesEndToEndTests` starts the full application with the datasource connected as `dovaryn_api` and Flyway as `dovaryn_migrator`. It also explicitly configures `flyway` as the Flyway default schema.
 

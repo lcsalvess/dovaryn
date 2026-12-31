@@ -274,9 +274,9 @@ jobs:
           set -euo pipefail
 
           ./mvnw --batch-mode --no-transfer-progress test \
-            -Dtest=LeastPrivilegeSmokeTests
+            -Dtest=SchemaLayoutSmokeTests,RuntimePrivilegePolicySmokeTests,DatabaseSecurityObjectsSmokeTests,PrivilegeLifecycleAndBehaviorSmokeTests
 
-      # Must follow the smoke test: the smoke test starts with an empty
+      # Must follow the smoke tests: the smoke suite starts with an empty
       # database, while this test migrates it and performs runtime operations.
       - name: Runtime Privileges E2E
         env:
@@ -317,7 +317,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          for class in LeastPrivilegeSmokeTests RuntimePrivilegesEndToEndTests LegacyDatabaseUpgradeTests; do
+          for class in \
+            SchemaLayoutSmokeTests \
+            RuntimePrivilegePolicySmokeTests \
+            DatabaseSecurityObjectsSmokeTests \
+            PrivilegeLifecycleAndBehaviorSmokeTests \
+            RuntimePrivilegesEndToEndTests \
+            LegacyDatabaseUpgradeTests; do
             reports=(target/surefire-reports/TEST-*."$class".xml)
 
             if [[ ! -f "${reports[0]}" ]] || ! grep -qE '<testsuite .*tests="[1-9]' "${reports[0]}"; then
