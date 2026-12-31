@@ -49,8 +49,12 @@ class ReconciliationServiceTests {
       when(balanceReconciliationRepository.findBalanceChainBreaks())
           .thenReturn(List.of());
 
+      when(balanceReconciliationRepository.countAccounts())
+          .thenReturn(3L);
+
       BalanceReconciliationResult result = service.reconcile();
 
+      assertThat(result.checkedAccountCount()).isEqualTo(3);
       assertThat(result.findings()).isEmpty();
       assertThat(result.hasDiscrepancies()).isFalse();
       assertThat(result.affectedAccountCount()).isZero();

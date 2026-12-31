@@ -9,6 +9,7 @@ import com.lcsalvess.dovaryn.service.transaction.reconciliation.metrics.BalanceR
 import io.micrometer.core.instrument.MockClock;
 import io.micrometer.core.instrument.simple.SimpleConfig;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Instant;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
@@ -234,6 +235,42 @@ class ReconciliationMetricsTests {
     clock.add(amount, TimeUnit.SECONDS);
   }
 
+  @Test
+  @DisplayName("restores the last successful run only while none is known")
+  void restoresLastSuccessfulRun() {
+    Instant finishedAt = Instant.parse("2026-01-10T06:00:00Z");
+
+    metrics.restoreLastSuccess(4, finishedAt);
+    metrics.restoreLastSuccess(9, finishedAt.plusSeconds(60));
+
+    assertThat(meterRegistry
+        .get("balance.reconciliation.last.successful.run.affected.accounts")
+        .gauge()
+        .value())
+        .isEqualTo(4);
+
+    assertThat(meterRegistry
+        .get("balance.reconciliation.last.successful.run.timestamp")
+        .gauge()
+        .value())
+        .isEqualTo((double) finishedAt.getEpochSecond());
+  }
+
+  @Test
+  @DisplayName("does not override a run completed by this process")
+  void keepsCurrentRunOnRestore() {
+    advanceClock(100);
+    metrics.recordSuccess(result());
+
+    metrics.restoreLastSuccess(9, Instant.parse("2026-01-10T06:00:00Z"));
+
+    assertThat(meterRegistry
+        .get("balance.reconciliation.last.successful.run.affected.accounts")
+        .gauge()
+        .value())
+        .isZero();
+  }
+
   private static BalanceReconciliationResult result(Finding... findings) {
     NavigableMap<Long, Finding> findingsByAccount = new TreeMap<>();
 
@@ -241,7 +278,7 @@ class ReconciliationMetricsTests {
       findingsByAccount.put((long) index + 1, findings[index]);
     }
 
-    return new BalanceReconciliationResult(findingsByAccount);
+    return new BalanceReconciliationResult(findingsByAccount, findings.length);
   }
 
   private static Finding mismatch() {

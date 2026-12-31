@@ -17,6 +17,7 @@ import com.lcsalvess.dovaryn.repository.UserRepository;
 import com.lcsalvess.dovaryn.repository.specification.TransactionSpecifications;
 import com.lcsalvess.dovaryn.service.security.CurrentUserService;
 import com.lcsalvess.dovaryn.support.cleanup.LedgerTestCleaner;
+import com.lcsalvess.dovaryn.support.cleanup.OperationsTestCleaner;
 import com.lcsalvess.dovaryn.support.cleanup.UserTestCleaner;
 import com.lcsalvess.dovaryn.support.factory.ClientTestFactory;
 import com.lcsalvess.dovaryn.support.factory.UserTestFactory;
@@ -66,6 +67,9 @@ public abstract class AbstractTransactionIntegrationTest {
   @Autowired
   protected Clock clock;
 
+  @Autowired
+  protected OperationsTestCleaner operationsTestCleaner;
+
   @MockitoBean
   protected CurrentUserService currentUserService;
 
@@ -98,6 +102,7 @@ public abstract class AbstractTransactionIntegrationTest {
    * Can also be invoked by subclasses during teardown.
    */
   protected void cleanTransactionIntegrationData() {
+    operationsTestCleaner.deleteJobHistory();
     ledgerTestCleaner.deleteAllTransactions();
     accountRepository.deleteAll();
     clientRepository.deleteAll();

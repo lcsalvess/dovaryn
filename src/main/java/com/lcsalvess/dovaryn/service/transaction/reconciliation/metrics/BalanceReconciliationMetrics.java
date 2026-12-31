@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -43,7 +44,7 @@ public class BalanceReconciliationMetrics {
   private final AtomicInteger lastSuccessfulRunAffectedAccounts =
       new AtomicInteger();
 
-  // Zero until the first successful run after startup.
+  // Zero until a successful run is restored or completed.
   private final AtomicLong lastSuccessfulRunEpochSeconds =
       new AtomicLong();
 
@@ -88,8 +89,18 @@ public class BalanceReconciliationMetrics {
             AtomicLong::doubleValue
         )
         .baseUnit("seconds")
-        .description("Unix time of the most recent successful run; 0 until the first one")
+        .description("Unix time of the most recent successful run; 0 if none is known")
         .register(meterRegistry);
+  }
+
+  /**
+   * Restores the last successful run from the job history, without
+   * overriding a run already completed by this process.
+   */
+  public void restoreLastSuccess(int affectedAccounts, Instant finishedAt) {
+    if (lastSuccessfulRunEpochSeconds.compareAndSet(0, finishedAt.getEpochSecond())) {
+      lastSuccessfulRunAffectedAccounts.set(affectedAccounts);
+    }
   }
 
   /**

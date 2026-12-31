@@ -106,9 +106,10 @@ After recovery, normal user management should be performed through the applicati
 The application uses PostgreSQL with a dedicated application schema and separate database roles for runtime operations and schema migrations.
 
 | Schema          | Purpose                                                                                    | Access                                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+|-----------------|--------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
 | `core`          | Application tables, sequences, and functions                                               | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
 | `audit`         | Audit trail and query snapshot tables, sequence, and trigger function                      | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
+| `operations`    | History of internal job executions and reconciliation findings                             | Owned and managed by `dovaryn_migrator`; accessed by `dovaryn_api` through explicitly granted runtime privileges |
 | `flyway`        | Flyway migration history (`flyway_schema_history`)                                         | Owned by `dovaryn_migrator`; no access for `dovaryn_api` or `PUBLIC`                                             |
 | `public`        | Retained for compatibility with historical migrations V1–V34                               | Not used for new application objects; runtime and public roles must not have `CREATE` privileges                 |
 | `dovaryn_admin` | Restricted administrative helper functions used during database provisioning and migration | Not accessible to the runtime role; only the required migration access is granted                                |
@@ -125,7 +126,7 @@ The runtime role must never own application objects or receive schema creation p
 
 The `public` schema remains in the database to preserve compatibility with the historical migration sequence. Migration V35 moves the application objects into `dovaryn_core`, and V37 renames that schema to `core`. V38 then moves the audit objects from `core` into `audit`. After V38 succeeds, the migration callback uses the restricted administrative helper to revoke the migration role's temporary `CREATE` privilege on `public`.
 
-The `afterMigrate` callback first validates ownership of the `core` and `audit` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. The callback explicitly grants `EXECUTE` on `core.trim_java(TEXT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. This function is required for the runtime database constraints that enforce reserved-identity normalization. Trigger functions, including `protect_system_migration_identity()`, are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
+The `afterMigrate` callback first validates ownership of the `core`, `audit`, and `operations` objects and the security configuration of the `SECURITY DEFINER` functions, and fails the migration if any invariant does not hold. In particular, it verifies that `operations.delete_expired_job_executions(BIGINT)` is owned by `dovaryn_migrator`, is `SECURITY DEFINER`, and has the pinned `search_path` `pg_catalog, pg_temp`. It then resets and reapplies explicit runtime grants and removes default privileges that could expose newly created functions to `PUBLIC` or the runtime role. The callback explicitly grants `EXECUTE` on `core.trim_java(TEXT)` and `operations.delete_expired_job_executions(BIGINT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. The first function is required for the runtime database constraints that enforce reserved-identity normalization; the second is the only runtime entry point for controlled job-history retention. Trigger functions, including `protect_system_migration_identity()`, are not directly executable by the runtime role; only functions required by application operations receive the corresponding execution privilege.
 
 The regular test profile does not execute the production/local privilege callback. Test database permissions are managed independently through `dovaryn_tester`; the dedicated least-privilege tests load the callback explicitly.
 
@@ -276,7 +277,7 @@ export FLYWAY_USER=dovaryn_migrator
 
 For production, set `FLYWAY_URL` to the production JDBC URL and supply the production migration password through the deployment secret configuration. Keep migration credentials separate from the API runtime credentials.
 
-Flyway applies V35, which moves the application objects into `dovaryn_core`, followed by subsequent pending migrations, including V36, which hardens the `system_migration` identity and enforces the credential policy by user type, V37, which renames `dovaryn_core` to `core`, and V38, which moves the audit objects into `audit`. During the migration operation, the configured `afterMigrate` callback applies the runtime privileges and removes the temporary `CREATE` privilege on `public`.
+Flyway applies V35, which moves the application objects into `dovaryn_core`, followed by subsequent pending migrations, including V36, which hardens the `system_migration` identity and enforces the credential policy by user type, V37, which renames `dovaryn_core` to `core`, V38, which moves the audit objects into `audit`, and V39, which creates the operations job-history tables and database-enforced retention controls. During the migration operation, the configured `afterMigrate` callback applies the runtime privileges and removes the temporary `CREATE` privilege on `public`.
 
 Do not start the new API version until the migration command and callback have completed successfully and the post-migration checks have passed.
 
@@ -307,6 +308,16 @@ V38 moves the audit objects from `core` to `audit`, so previous application vers
 3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`, which provisions the `audit` schema.
 4. Run `flyway:migrate` as `dovaryn_migrator`.
 5. Start the new application version after the post-migration checks pass.
+
+### Upgrading to V39
+
+V39 creates the `operations` schema tables, the database-side execution-state and retention triggers, and the controlled job-history cleanup function. The new application version requires these objects, and the privilege callback requires V39.
+
+1. Stop all application instances and Flyway processes.
+2. Create a backup and verify that it can be restored.
+3. As a PostgreSQL superuser, run `scripts/db/bootstrap-roles.sql`, which provisions the `operations` schema.
+4. Run `flyway:migrate` as `dovaryn_migrator`.
+5. Start the new application version.
 
 ### Databases Already at V35 or Later
 
@@ -382,7 +393,7 @@ Detailed database creation, role configuration, and environment variable instruc
 
 After a database upgrade or fresh provisioning, verify the migration history and effective privileges before returning the application to normal operation.
 
-Confirm that Flyway records V35, V36, and V37 as successful:
+Confirm that Flyway records V35 through V39 as successful:
 
 ```sql
 SELECT
@@ -403,11 +414,42 @@ SELECT
     has_schema_privilege('dovaryn_api', 'flyway', 'CREATE') AS api_can_create_in_flyway,
     has_schema_privilege('dovaryn_api', 'core', 'CREATE') AS api_can_create_in_core,
     has_schema_privilege('dovaryn_api', 'audit', 'CREATE') AS api_can_create_in_audit,
+    has_schema_privilege('dovaryn_api', 'operations', 'CREATE') AS api_can_create_in_operations,
     has_schema_privilege('dovaryn_api', 'public', 'CREATE') AS api_can_create_in_public,
     has_schema_privilege('dovaryn_migrator', 'public', 'CREATE') AS migrator_can_create_in_public;
 ```
 
-All six results must be `false` after V38 and its privilege callback have completed successfully.
+All seven results must be `false` after V39 and its privilege callback have completed successfully.
+
+Verify that the runtime role cannot directly delete job history or modify its database-assigned completion timestamp:
+
+```sql
+SELECT
+    has_table_privilege(
+        'dovaryn_api',
+        'operations.job_executions',
+        'DELETE'
+    ) AS api_can_delete_job_executions,
+    has_table_privilege(
+        'dovaryn_api',
+        'operations.job_executions',
+        'TRUNCATE'
+    ) AS api_can_truncate_job_executions,
+    has_column_privilege(
+        'dovaryn_api',
+        'operations.job_executions',
+        'finished_at',
+        'INSERT'
+    ) AS api_can_insert_finished_at,
+    has_column_privilege(
+        'dovaryn_api',
+        'operations.job_executions',
+        'finished_at',
+        'UPDATE'
+    ) AS api_can_update_finished_at;
+```
+
+All four results must be `false`. The runtime role may execute the controlled cleanup function, but it cannot bypass the database retention policy with direct deletion or truncation, or by inserting or changing `finished_at`.
 
 After rerunning `bootstrap-roles.sql`, verify as the PostgreSQL administrator that the temporary rename helper was removed:
 
@@ -422,28 +464,33 @@ Verify the intended runtime function privileges:
 ```sql
 SELECT
     has_function_privilege(
-            'dovaryn_api',
-            'core.next_employee_id()',
-            'EXECUTE'
+        'dovaryn_api',
+        'core.next_employee_id()',
+        'EXECUTE'
     ) AS api_can_execute_next_employee_id,
     has_function_privilege(
-            'dovaryn_api',
-            'core.trim_java(text)',
-            'EXECUTE'
+        'dovaryn_api',
+        'core.trim_java(text)',
+        'EXECUTE'
     ) AS api_can_execute_trim_java,
     has_function_privilege(
-            'dovaryn_api',
-            'audit.audit_events_reject_change()',
-            'EXECUTE'
+        'dovaryn_api',
+        'operations.delete_expired_job_executions(bigint)',
+        'EXECUTE'
+    ) AS api_can_execute_job_history_cleanup,
+    has_function_privilege(
+        'dovaryn_api',
+        'audit.audit_events_reject_change()',
+        'EXECUTE'
     ) AS api_can_execute_audit_trigger,
     has_function_privilege(
-            'dovaryn_api',
-            'core.protect_system_migration_identity()',
-            'EXECUTE'
+        'dovaryn_api',
+        'core.protect_system_migration_identity()',
+        'EXECUTE'
     ) AS api_can_execute_identity_trigger;
 ```
 
-The runtime role must be able to execute `next_employee_id()` and `trim_java(TEXT)` when required by application operations, but must not have direct execution privileges on the audit or identity trigger functions.
+The runtime role must be able to execute `next_employee_id()`, `trim_java(TEXT)`, and `delete_expired_job_executions(BIGINT)` when required by application operations, but must not have direct execution privileges on the audit or identity trigger functions.
 
 Verify that `PUBLIC` cannot execute the normalization function:
 
@@ -466,6 +513,27 @@ SELECT EXISTS (
 
 The result must be `false`. The callback explicitly grants `EXECUTE` to `dovaryn_api` while keeping it revoked from `PUBLIC`.
 
+Verify that `PUBLIC` cannot execute the job-history cleanup function:
+
+```sql
+SELECT EXISTS (
+    SELECT 1
+    FROM pg_proc AS p
+             JOIN pg_namespace AS n
+                  ON n.oid = p.pronamespace
+             CROSS JOIN LATERAL aclexplode(
+            COALESCE(p.proacl, acldefault('f', p.proowner))
+                                ) AS privilege
+    WHERE n.nspname = 'operations'
+      AND p.proname = 'delete_expired_job_executions'
+      AND pg_get_function_identity_arguments(p.oid) = 'bigint'
+      AND privilege.grantee = 0
+      AND privilege.privilege_type = 'EXECUTE'
+) AS public_can_execute_job_history_cleanup;
+```
+
+The result must be `false`. The function must be owned by `dovaryn_migrator`, have `SECURITY DEFINER` enabled, and use the pinned `search_path` `pg_catalog, pg_temp`. It enforces the 14-day minimum retention and preserves the latest successful execution for each job.
+
 Verify that the technical `system_migration` identity was hardened by V36:
 
 ```sql
@@ -484,7 +552,7 @@ The query must return exactly one row: username `system_migration`, e-mail `syst
 
 Also verify that:
 
-- Application tables, sequences, and functions are located in `core`, except the audit objects, which are located in `audit`.
+- Application tables, sequences, and functions are located in `core`, except the audit objects, which are located in `audit`, and the job history, which is located in `operations`.
 - Flyway history is located only in `flyway.flyway_schema_history`.
 - The migration role owns the application objects.
 - The runtime role has only its intended application privileges.
@@ -529,6 +597,7 @@ If the versioned migration completed but the privilege callback failed, do not a
 - **Transaction idempotency cleanup:** runs daily at 03:30 in the `America/Sao_Paulo` time zone and once after application startup. The startup execution recovers cleanup missed while the application was offline. The job removes records older than the configured retention period (`core.transaction.idempotency.retention-days`, 7 days by default) and logs the number of deleted records and the retention period. Custom Micrometer metrics track execution counts, deleted records, and execution duration, distinguishing scheduled executions from startup recovery and successful executions from failed ones.
 - **Audit query snapshot cleanup:** runs every 5 minutes by default in the `America/Sao_Paulo` time zone and can be configured through `core.audit.snapshot.cleanup-cron`. The scheduled job delegates execution to the cleanup service, which invokes the transactional deletion operation. Expired snapshots are deleted in a database transaction, and dependent snapshot items are removed through the `ON DELETE CASCADE` foreign key. Custom Micrometer metrics track execution outcomes, the cumulative number of deleted snapshots, and execution duration.
 - **Balance reconciliation:** runs on the schedule defined by `core.balance.reconciliation.cron`, in the application time zone. It compares each account balance with its latest `balance_after` value and checks the historical transaction balance chain for breaks. The job only reports inconsistencies and never corrects balances. An unexpected failure is logged and does not propagate beyond the scheduled task.
+- **Job history:** balance reconciliation records each execution in `operations.job_executions` and its discrepancies in `operations.reconciliation_findings`. Recording is best-effort and never stops the job. An execution still `RUNNING` when the application starts is marked `ABANDONED`, which assumes a single application instance. When an execution leaves `RUNNING`, PostgreSQL assigns `finished_at` using its database clock, and the row cannot subsequently be updated. A daily job (03:45, also run at startup) removes executions older than `core.operations.history.retention` (14 days by default, with a database-enforced minimum of 14 days), together with their findings, and always keeps the most recent successful execution of each job. The application invokes `operations.delete_expired_job_executions(BIGINT)` for cleanup: `dovaryn_api` cannot delete job history directly, and the `SECURITY DEFINER` function enforces the retention floor and preserves the latest successful execution. A database trigger also rejects direct deletion of executions that have not passed the 14-day retention floor. A row whose completion could not be written also stays `RUNNING` until then, so `ABANDONED` means that no completion was recorded, not necessarily that the job was interrupted.
 
 ### Custom Micrometer Timers
 
@@ -545,30 +614,31 @@ If the versioned migration completed but the privilege callback failed, do not a
 
 ### Custom Micrometer Counters
 
-| Counter                                | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `security.rate_limit.rejected`         | Requests rejected by the security rate limiter, tagged by `operation` (`login` or `password_change`) and `scope` (`client_ip`, `username_ip`, `username`, or `user_id`)                                                                                                                                                                                                                                                                                                                      |
-| `audit.detached.write.failures`        | Security and HTTP audit events that could not be written, including events skipped during the 5-second pause after a database failure. A sustained rise means the audit store is unavailable.                                                                                                                                                                                                                                                                                                |
-| `audit.detached.deduplicated`          | Security and HTTP audit events skipped as repeats of the same event within the one-minute window. A sudden rise indicates repeated blocked or failing requests.                                                                                                                                                                                                                                                                                                                              |
-| `balance.reconciliation.runs`          | Balance reconciliation executions, tagged by `outcome` (`success` or `failure`). A failure means the run could not complete, not that discrepancies were found.                                                                                                                                                                                                                                                                                                                              |
-| `balance.reconciliation.discrepancies` | Discrepancies reported by balance reconciliation, tagged by `type` (`balance_mismatch` or `transaction_chain_break`). The value accumulates on every successful run, so an account that stays inconsistent is counted again on the next run, and an account with both types is counted once in each. It measures findings reported over time, not distinct accounts; use the affected accounts gauge for the current number. Alert on its increase over a window, not on its absolute value. |
-| `yield.processing.runs`                | Daily yield processing executions, tagged by `outcome` (`completed`, `completed_with_failures`, or `aborted`). Executions with no pending processing periods are also counted.                                                                                                                                                                                                                                                                                                               |
-| `yield.processing.periods`             | Daily yield processing periods grouped by `result` (`applied`, `already_processed`, `not_eligible`, `no_yield_available`, `balance_limit_reached`, `failed`, or `unknown`).                                                                                                                                                                                                                                                                                                                  |
-| `yield.processing.periods.attempted`   | Number of daily yield processing periods whose execution was started.                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `yield.processing.retries`             | Additional processing attempts after transient infrastructure failures. An interrupted retry delay is not counted.                                                                                                                                                                                                                                                                                                                                                                           |
-| `yield.processing.accounts.skipped`    | Savings accounts skipped because they are inactive during daily yield processing.                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `idempotency.cleanup.runs`             | Transaction idempotency cleanup executions, tagged by `trigger` (`scheduled` or `startup`) and `outcome` (`success` or `failure`). A failure indicates that the repository deletion operation failed, not that metrics publication failed.                                                                                                                                                                                                                                                   |
-| `idempotency.cleanup.deleted`          | Number of transaction idempotency records deleted, tagged by `trigger` (`scheduled` or `startup`). Counts records only after a successful repository deletion. The value accumulates over time and represents deleted records, not the current number of retained records.                                                                                                                                                                                                                   |
-| `audit.snapshot.cleanup.runs`          | Audit query snapshot cleanup executions, tagged by `outcome` (`success` or `failure`). A failure indicates that the cleanup execution did not complete successfully; metric publication failures do not change the cleanup outcome.                                                                                                                                                                                                                                                          |
-| `audit.snapshot.cleanup.deleted`       | Number of expired audit query snapshots deleted. Counts snapshots only after a successful transaction commit. The value accumulates over time and represents deleted snapshots, not the current number of retained snapshots. It does not count snapshot items removed through the `ON DELETE CASCADE` foreign key.                                                                                                                                                                          |
+| Counter                                       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+|-----------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `security.rate_limit.rejected`                | Requests rejected by the security rate limiter, tagged by `operation` (`login` or `password_change`) and `scope` (`client_ip`, `username_ip`, `username`, or `user_id`)                                                                                                                                                                                                                                                                                                                      |
+| `audit.detached.write.failures`               | Security and HTTP audit events that could not be written, including events skipped during the 5-second pause after a database failure. A sustained rise means the audit store is unavailable.                                                                                                                                                                                                                                                                                                |
+| `audit.detached.deduplicated`                 | Security and HTTP audit events skipped as repeats of the same event within the one-minute window. A sudden rise indicates repeated blocked or failing requests.                                                                                                                                                                                                                                                                                                                              |
+| `balance.reconciliation.runs`                 | Balance reconciliation executions, tagged by `outcome` (`success` or `failure`). A failure means the run could not complete, not that discrepancies were found.                                                                                                                                                                                                                                                                                                                              |
+| `balance.reconciliation.discrepancies`        | Discrepancies reported by balance reconciliation, tagged by `type` (`balance_mismatch` or `transaction_chain_break`). The value accumulates on every successful run, so an account that stays inconsistent is counted again on the next run, and an account with both types is counted once in each. It measures findings reported over time, not distinct accounts; use the affected accounts gauge for the current number. Alert on its increase over a window, not on its absolute value. |
+| `yield.processing.runs`                       | Daily yield processing executions, tagged by `outcome` (`completed`, `completed_with_failures`, or `aborted`). Executions with no pending processing periods are also counted.                                                                                                                                                                                                                                                                                                               |
+| `yield.processing.periods`                    | Daily yield processing periods grouped by `result` (`applied`, `already_processed`, `not_eligible`, `no_yield_available`, `balance_limit_reached`, `failed`, or `unknown`).                                                                                                                                                                                                                                                                                                                  |
+| `yield.processing.periods.attempted`          | Number of daily yield processing periods whose execution was started.                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `yield.processing.retries`                    | Additional processing attempts after transient infrastructure failures. An interrupted retry delay is not counted.                                                                                                                                                                                                                                                                                                                                                                           |
+| `yield.processing.accounts.skipped`           | Savings accounts skipped because they are inactive during daily yield processing.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `idempotency.cleanup.runs`                    | Transaction idempotency cleanup executions, tagged by `trigger` (`scheduled` or `startup`) and `outcome` (`success` or `failure`). A failure indicates that the repository deletion operation failed, not that metrics publication failed.                                                                                                                                                                                                                                                   |
+| `idempotency.cleanup.deleted`                 | Number of transaction idempotency records deleted, tagged by `trigger` (`scheduled` or `startup`). Counts records only after a successful repository deletion. The value accumulates over time and represents deleted records, not the current number of retained records.                                                                                                                                                                                                                   |
+| `audit.snapshot.cleanup.runs`                 | Audit query snapshot cleanup executions, tagged by `outcome` (`success` or `failure`). A failure indicates that the cleanup execution did not complete successfully; metric publication failures do not change the cleanup outcome.                                                                                                                                                                                                                                                          |
+| `audit.snapshot.cleanup.deleted`              | Number of expired audit query snapshots deleted. Counts snapshots only after a successful transaction commit. The value accumulates over time and represents deleted snapshots, not the current number of retained snapshots. It does not count snapshot items removed through the `ON DELETE CASCADE` foreign key.                                                                                                                                                                          |
+| `operations.job.execution.recording.failures` | Failures while writing or recovering the job history, tagged by `operation` (`start`, `succeed`, `fail`, `recover`, or `cleanup`).                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### Custom Micrometer Gauges
 
-| Gauge                                                          | Description                                                                                                                                                                                                                                                                                           |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `balance.reconciliation.last.successful.run.affected.accounts` | Distinct accounts with a balance mismatch or chain break in the most recent successful run. A failed run leaves the value unchanged. Reads `0` until the first successful run after startup, so check the timestamp gauge before trusting it. Any value above zero requires investigation.            |
-| `balance.reconciliation.last.successful.run.timestamp`         | Unix time, in seconds, of the most recent successful run; `0` until the first one after startup. Use it to alert when reconciliation has not completed within the expected interval.                                                                                                                  |
-| `yield.processing.last.successful.run.timestamp`               | Unix time, in seconds, of the most recent daily yield run with `completed` outcome; `0` until the first completed run after startup. Runs with `completed_with_failures` or `aborted` outcomes do not update it. Skipped inactive accounts do not prevent a run from being classified as `completed`. |
+| Gauge                                                          | Description                                                                                                                                                                                                                                                                                                              |
+|----------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `balance.reconciliation.last.successful.run.affected.accounts` | Distinct accounts with a balance mismatch or chain break in the most recent successful run. A failed run leaves the value unchanged. Restored from the job history at startup; reads `0` while no successful run is known, so check the timestamp gauge before trusting it. Any value above zero requires investigation. |
+| `balance.reconciliation.last.successful.run.timestamp`         | Unix time, in seconds, of the most recent successful run, restored from the job history at startup; `0` while none is known. Use it to alert when reconciliation has not completed within the expected interval.                                                                                                         |
+| `yield.processing.last.successful.run.timestamp`               | Unix time, in seconds, of the most recent daily yield run with `completed` outcome; `0` until the first completed run after startup. Runs with `completed_with_failures` or `aborted` outcomes do not update it. Skipped inactive accounts do not prevent a run from being classified as `completed`.                    |
 
 ### Prometheus and Grafana
 
@@ -601,8 +671,8 @@ No Alertmanager is configured: alerts are visible in the Prometheus UI and send 
 
 ### Monitoring Limitations
 
-- Counters and gauges are held in memory and reset when the API restarts.
+- Counters and gauges are held in memory and reset when the API restarts, except the last successful reconciliation gauges, which are restored from the job history.
 - `increase()` and `rate()` measure changes between samples. An event counted before the first scrape, such as the yield recovery run at startup, does not appear in them. Query the counter itself to see it.
-- `ReconciliationStale` ignores a timestamp of `0`, so it does not fire while no reconciliation has succeeded since startup.
+- `ReconciliationStale` ignores a timestamp of `0`, so it does not fire while no successful reconciliation is known.
 - There is no alert for daily yield processing or for failed reconciliation runs.
 - The yield runs panel adds all outcomes together. Query `yield_processing_runs_total` by `outcome` to tell failures apart.

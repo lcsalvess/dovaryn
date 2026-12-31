@@ -219,6 +219,7 @@ jobs:
           CREATE SCHEMA flyway AUTHORIZATION dovaryn_tester;
           CREATE SCHEMA dovaryn_core AUTHORIZATION dovaryn_tester;
           CREATE SCHEMA audit AUTHORIZATION dovaryn_tester;
+          CREATE SCHEMA operations AUTHORIZATION dovaryn_tester;
           SQL
 
           createdb -h 127.0.0.1 -U postgres \

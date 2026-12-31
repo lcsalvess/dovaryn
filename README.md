@@ -160,7 +160,7 @@ Dovaryn uses PostgreSQL for persistence and Flyway for versioned schema migratio
 
 Migration files are maintained outside the application resources in `database/migration`. SQL callbacks are organized in `database/migration` and `database/callback`.
 
-Application tables, sequences, and functions reside in the dedicated `core` schema. Flyway migration history is maintained in the separate `flyway` schema. Migration V35 moves application objects from the legacy `public` schema into `dovaryn_core`, while `public` remains available for compatibility with historical migrations. Migration V36 hardens the `system_migration` technical identity and enforces the database credential policy by user type, including constraints and a trigger that protect the reserved identity. Migration V37 renames `dovaryn_core` to `core`, and V38 moves the audit objects into the dedicated `audit` schema.
+Application tables, sequences, and functions reside in the dedicated `core` schema. Flyway migration history is maintained in the separate `flyway` schema. Migration V35 moves application objects from the legacy `public` schema into `dovaryn_core`, while `public` remains available for compatibility with historical migrations. Migration V36 hardens the `system_migration` technical identity and enforces the database credential policy by user type, including constraints and a trigger that protect the reserved identity. Migration V37 renames `dovaryn_core` to `core`, and V38 moves the audit objects into the dedicated `audit` schema. V39 adds the `operations` schema with the history of internal job executions.
 
 The restricted `dovaryn_admin` schema contains administrative helper functions used during database provisioning and migration.
 

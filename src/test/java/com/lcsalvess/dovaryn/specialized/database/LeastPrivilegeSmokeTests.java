@@ -31,12 +31,16 @@ import org.junit.jupiter.api.Test;
  * on checking_accounts) would otherwise go unnoticed.
  *
  * <p>Also verifies that application objects reside in the dedicated
- * {@code core} schema and Flyway history resides in the dedicated
- * {@code flyway} schema, that the runtime role cannot create objects in
- * either schema, and that ledger append-only triggers remain enabled.
+ * {@code core} schema, audit objects reside in {@code audit}, operations
+ * objects reside in {@code operations}, and Flyway history resides in the
+ * dedicated {@code flyway} schema.
+ *
+ * <p>The runtime role cannot create objects in these schemas, modify the
+ * append-only ledger, bypass job execution retention, or directly delete
+ * job execution history.
  *
  * <p>The {@code afterMigrate} callback automatically invokes a restricted
- * administrative helper after V38 to revoke the migration role's temporary
+ * administrative helper after migrating to revoke the migration role's temporary
  * CREATE privilege on {@code public}. No post-migration administrator action
  * is required.
  *
@@ -55,6 +59,8 @@ class LeastPrivilegeSmokeTests {
 
   private static final String PERMISSION_DENIED = "42501";
 
+  private static final String CHECK_VIOLATION = "23514";
+
   private static final String CORE_SCHEMA = "core";
 
   private static final String LEGACY_CORE_SCHEMA = "dovaryn_core";
@@ -63,11 +69,33 @@ class LeastPrivilegeSmokeTests {
 
   private static final String AUDIT_SCHEMA = "audit";
 
+  private static final String OPERATIONS_SCHEMA = "operations";
+
+  private static final String OPERATIONS_CLEANUP_FUNCTION =
+      "delete_expired_job_executions(bigint)";
+
+  private static final String OPERATIONS_FINDING_GUARD_FUNCTION =
+      "reconciliation_findings_guard_insert()";
+
+  private static final long MINIMUM_RETENTION_SECONDS = 1_209_600L;
+
   private static final List<String> AUDIT_SCHEMA_RELATIONS = List.of(
       "audit_events",
       "audit_event_query_snapshots",
       "audit_event_query_snapshot_items",
       "audit_events_id_seq"
+  );
+
+  private static final List<String> OPERATIONS_SCHEMA_RELATIONS = List.of(
+      "job_executions",
+      "reconciliation_findings"
+  );
+
+  private static final List<String> OPERATIONS_SCHEMA_FUNCTIONS = List.of(
+      "job_executions_guard_update()",
+      "job_executions_reject_recent_delete()",
+      OPERATIONS_FINDING_GUARD_FUNCTION,
+      OPERATIONS_CLEANUP_FUNCTION
   );
 
   private static final List<String> DEDICATED_SCHEMA_RELATIONS = List.of(
@@ -135,6 +163,7 @@ class LeastPrivilegeSmokeTests {
             PrivilegeQueries.relationNameOrNull(connection, target),
             () -> "Expected relation in dedicated schema: " + target
         );
+
         assertNull(
             PrivilegeQueries.relationNameOrNull(connection, legacy),
             () -> "Relation must not remain in public schema: " + legacy
@@ -149,6 +178,7 @@ class LeastPrivilegeSmokeTests {
             PrivilegeQueries.functionNameOrNull(connection, target),
             () -> "Expected function in dedicated schema: " + target
         );
+
         assertNull(
             PrivilegeQueries.functionNameOrNull(connection, legacy),
             () -> "Function must not remain in public schema: " + legacy
@@ -163,25 +193,85 @@ class LeastPrivilegeSmokeTests {
     try (Connection connection = openMigratorConnection()) {
       for (String relation : AUDIT_SCHEMA_RELATIONS) {
         assertNotNull(
-            PrivilegeQueries.relationNameOrNull(connection, AUDIT_SCHEMA + "." + relation),
+            PrivilegeQueries.relationNameOrNull(
+                connection,
+                AUDIT_SCHEMA + "." + relation
+            ),
             () -> "Expected relation in audit schema: " + relation
         );
+
         assertNull(
-            PrivilegeQueries.relationNameOrNull(connection, CORE_SCHEMA + "." + relation),
+            PrivilegeQueries.relationNameOrNull(
+                connection,
+                CORE_SCHEMA + "." + relation
+            ),
             () -> "Relation must not remain in core: " + relation
         );
       }
 
       assertNotNull(
           PrivilegeQueries.functionNameOrNull(
-              connection, AUDIT_SCHEMA + ".audit_events_reject_change()"),
+              connection,
+              AUDIT_SCHEMA + ".audit_events_reject_change()"
+          ),
           "Expected the audit trigger function in the audit schema."
       );
+
       assertNull(
           PrivilegeQueries.functionNameOrNull(
-              connection, CORE_SCHEMA + ".audit_events_reject_change()"),
+              connection,
+              CORE_SCHEMA + ".audit_events_reject_change()"
+          ),
           "The audit trigger function must not remain in core."
       );
+    }
+  }
+
+  @Test
+  @DisplayName("Operations objects reside only in the operations schema")
+  void shouldKeepOperationsObjectsInOperationsSchema() throws SQLException {
+    try (Connection connection = openMigratorConnection()) {
+      for (String relation : OPERATIONS_SCHEMA_RELATIONS) {
+        String target = OPERATIONS_SCHEMA + "." + relation;
+
+        assertNotNull(
+            PrivilegeQueries.relationNameOrNull(connection, target),
+            () -> "Expected relation in operations schema: " + relation
+        );
+
+        assertNull(
+            PrivilegeQueries.relationNameOrNull(
+                connection,
+                CORE_SCHEMA + "." + relation
+            ),
+            () -> "Relation must not remain in core: " + relation
+        );
+
+        assertNull(
+            PrivilegeQueries.relationNameOrNull(
+                connection,
+                "public." + relation
+            ),
+            () -> "Relation must not remain in public: " + relation
+        );
+      }
+
+      for (String function : OPERATIONS_SCHEMA_FUNCTIONS) {
+        String target = OPERATIONS_SCHEMA + "." + function;
+
+        assertNotNull(
+            PrivilegeQueries.functionNameOrNull(connection, target),
+            () -> "Expected function in operations schema: " + function
+        );
+
+        assertNull(
+            PrivilegeQueries.functionNameOrNull(
+                connection,
+                CORE_SCHEMA + "." + function
+            ),
+            () -> "Function must not remain in core: " + function
+        );
+      }
     }
   }
 
@@ -198,9 +288,159 @@ class LeastPrivilegeSmokeTests {
     try (Connection connection = openAppConnection();
          Statement statement = connection.createStatement();
          ResultSet resultSet = statement.executeQuery(sql)) {
+
       assertTrue(resultSet.next());
-      assertTrue(resultSet.getBoolean(1), "Runtime role must have USAGE on audit.");
-      assertFalse(resultSet.getBoolean(2), "Runtime role must not have CREATE on audit.");
+
+      assertTrue(
+          resultSet.getBoolean(1),
+          "Runtime role must have USAGE on audit."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(2),
+          "Runtime role must not have CREATE on audit."
+      );
+    }
+  }
+
+  @Test
+  @DisplayName("Runtime role has only the permitted operations privileges")
+  void shouldRestrictRuntimeOperationsPrivileges() throws SQLException {
+    String sql =
+        """
+        SELECT
+            has_schema_privilege(current_user, 'operations', 'USAGE')
+                AND has_table_privilege(
+                    current_user, 'operations.job_executions', 'SELECT')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'job_name', 'INSERT')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'execution_trigger', 'INSERT')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'reference_date', 'INSERT')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'status', 'UPDATE')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'processed_count', 'UPDATE')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'affected_count', 'UPDATE')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'failed_count', 'UPDATE')
+                AND has_column_privilege(
+                    current_user, 'operations.job_executions', 'error_type', 'UPDATE')
+                AND has_table_privilege(
+                    current_user, 'operations.reconciliation_findings', 'INSERT')
+                AND has_function_privilege(
+                    current_user,
+                    'operations.delete_expired_job_executions(bigint)',
+                    'EXECUTE'),
+
+            has_schema_privilege(current_user, 'operations', 'CREATE')
+                OR has_table_privilege(
+                    current_user, 'operations.job_executions', 'DELETE')
+                OR has_table_privilege(
+                    current_user, 'operations.job_executions', 'TRUNCATE')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'status', 'INSERT')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'id', 'INSERT, UPDATE')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'started_at', 'INSERT, UPDATE')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'finished_at', 'INSERT, UPDATE')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'job_name', 'UPDATE')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'execution_trigger', 'UPDATE')
+                OR has_column_privilege(
+                    current_user, 'operations.job_executions', 'reference_date', 'UPDATE')
+                OR has_table_privilege(
+                    current_user, 'operations.reconciliation_findings',
+                    'SELECT, UPDATE, DELETE, TRUNCATE')
+        """;
+
+    try (Connection connection = openAppConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+
+      assertTrue(resultSet.next());
+
+      assertTrue(
+          resultSet.getBoolean(1),
+          "A required operations privilege is missing."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(2),
+          "Runtime role has excessive operations privileges."
+      );
+    }
+  }
+
+  @Test
+  @DisplayName("Reconciliation finding guard uses invoker security and a fixed search path")
+  void shouldRestrictReconciliationFindingGuardFunction() throws SQLException {
+    String qualifiedFunction =
+        OPERATIONS_SCHEMA + "." + OPERATIONS_FINDING_GUARD_FUNCTION;
+
+    assertFalse(
+        privilegeQueries.appCanExecuteFunction(qualifiedFunction),
+        "Runtime role must not directly execute the reconciliation finding trigger function."
+    );
+
+    assertFalse(
+        privilegeQueries.publicCanExecuteFunction(qualifiedFunction),
+        "PUBLIC must not directly execute the reconciliation finding trigger function."
+    );
+
+    String sql =
+        """
+        SELECT
+            p.proowner = r.oid,
+            p.prosecdef,
+            COALESCE(
+                p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp']::TEXT[],
+                FALSE
+            )
+        FROM pg_catalog.pg_proc AS p
+        CROSS JOIN pg_catalog.pg_roles AS r
+        WHERE p.oid = pg_catalog.to_regprocedure(
+                'operations.reconciliation_findings_guard_insert()'
+              )
+          AND r.rolname = ?
+        """;
+
+    try (Connection connection = openMigratorConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+
+      statement.setString(1, credentials.migratorUsername());
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(
+            resultSet.next(),
+            "The reconciliation finding guard must exist and have the expected owner."
+        );
+
+        assertTrue(
+            resultSet.getBoolean(1),
+            "The reconciliation finding guard must be owned by dovaryn_migrator."
+        );
+
+        assertFalse(
+            resultSet.getBoolean(2),
+            "The reconciliation finding guard must use SECURITY INVOKER."
+        );
+
+        assertTrue(
+            resultSet.getBoolean(3),
+            "The reconciliation finding guard search_path must be fixed."
+        );
+
+        assertFalse(
+            resultSet.next(),
+            "Only one reconciliation finding guard function is expected."
+        );
+      }
     }
   }
 
@@ -232,46 +472,66 @@ class LeastPrivilegeSmokeTests {
     String sql =
         """
         SELECT
-            has_schema_privilege(current_user, '%s', 'USAGE'),
-            has_schema_privilege(current_user, '%s', 'CREATE'),
-            has_schema_privilege(current_user, '%s', 'USAGE'),
-            has_schema_privilege(current_user, '%s', 'CREATE'),
-            has_schema_privilege(current_user, 'public', 'CREATE')
-        """.formatted(
-            CORE_SCHEMA,
-            CORE_SCHEMA,
-            FLYWAY_SCHEMA,
-            FLYWAY_SCHEMA
-        );
+            has_schema_privilege(current_user, 'core', 'USAGE'),
+            has_schema_privilege(current_user, 'core', 'CREATE'),
+            has_schema_privilege(current_user, 'flyway', 'USAGE'),
+            has_schema_privilege(current_user, 'flyway', 'CREATE'),
+            has_schema_privilege(current_user, 'public', 'CREATE'),
+            has_schema_privilege(current_user, 'audit', 'USAGE'),
+            has_schema_privilege(current_user, 'audit', 'CREATE'),
+            has_schema_privilege(current_user, 'operations', 'USAGE'),
+            has_schema_privilege(current_user, 'operations', 'CREATE')
+        """;
 
     try (Connection connection = openAppConnection();
          Statement statement = connection.createStatement();
          ResultSet resultSet = statement.executeQuery(sql)) {
+
       assertTrue(resultSet.next());
 
       assertTrue(
           resultSet.getBoolean(1),
-          "Runtime role must have USAGE on " + CORE_SCHEMA + "."
+          "Runtime role must have USAGE on core."
       );
 
       assertFalse(
           resultSet.getBoolean(2),
-          "Runtime role must not have CREATE on " + CORE_SCHEMA + "."
+          "Runtime role must not have CREATE on core."
       );
 
       assertFalse(
           resultSet.getBoolean(3),
-          "Runtime role must not have USAGE on " + FLYWAY_SCHEMA + "."
+          "Runtime role must not have USAGE on flyway."
       );
 
       assertFalse(
           resultSet.getBoolean(4),
-          "Runtime role must not have CREATE on " + FLYWAY_SCHEMA + "."
+          "Runtime role must not have CREATE on flyway."
       );
 
       assertFalse(
           resultSet.getBoolean(5),
           "Runtime role must not have CREATE on public."
+      );
+
+      assertTrue(
+          resultSet.getBoolean(6),
+          "Runtime role must have USAGE on audit."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(7),
+          "Runtime role must not have CREATE on audit."
+      );
+
+      assertTrue(
+          resultSet.getBoolean(8),
+          "Runtime role must have USAGE on operations."
+      );
+
+      assertFalse(
+          resultSet.getBoolean(9),
+          "Runtime role must not have CREATE on operations."
       );
     }
   }
@@ -309,17 +569,17 @@ class LeastPrivilegeSmokeTests {
 
       assertTrue(
           resultSet.getBoolean(2),
-          "Migrator must retain CREATE on " + CORE_SCHEMA + "."
+          "Migrator must retain CREATE on core."
       );
 
       assertTrue(
           resultSet.getBoolean(3),
-          "Migrator must retain USAGE on " + FLYWAY_SCHEMA + "."
+          "Migrator must retain USAGE on flyway."
       );
 
       assertTrue(
           resultSet.getBoolean(4),
-          "Migrator must retain CREATE on " + FLYWAY_SCHEMA + "."
+          "Migrator must retain CREATE on flyway."
       );
 
       assertFalse(
@@ -366,6 +626,7 @@ class LeastPrivilegeSmokeTests {
 
     try (Connection connection = openMigratorConnection();
          PreparedStatement statement = connection.prepareStatement(sql)) {
+
       statement.setString(1, credentials.migratorUsername());
       statement.setString(2, credentials.migratorUsername());
       statement.setString(3, credentials.appUsername());
@@ -386,6 +647,125 @@ class LeastPrivilegeSmokeTests {
 
         assertFalse(resultSet.next(), "Only one administrative helper is expected.");
       }
+    }
+  }
+
+  @Test
+  @DisplayName("Operations cleanup function has restricted ownership and execution")
+  void shouldRestrictOperationsCleanupFunction() throws SQLException {
+    String qualifiedFunction =
+        OPERATIONS_SCHEMA + "." + OPERATIONS_CLEANUP_FUNCTION;
+
+    assertTrue(
+        privilegeQueries.appCanExecuteFunction(qualifiedFunction),
+        "Runtime role must execute the controlled cleanup function."
+    );
+
+    assertFalse(
+        privilegeQueries.publicCanExecuteFunction(qualifiedFunction),
+        "PUBLIC must not execute the controlled cleanup function."
+    );
+
+    String sql =
+        """
+        SELECT
+            p.proowner = r.oid,
+            p.prosecdef,
+            COALESCE(
+                p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp']::TEXT[],
+                FALSE
+            )
+        FROM pg_catalog.pg_proc AS p
+        CROSS JOIN pg_catalog.pg_roles AS r
+        WHERE p.oid = pg_catalog.to_regprocedure(
+                'operations.delete_expired_job_executions(bigint)'
+              )
+          AND r.rolname = ?
+        """;
+
+    try (Connection connection = openMigratorConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+
+      statement.setString(1, credentials.migratorUsername());
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(
+            resultSet.next(),
+            "The operations cleanup function must exist and have the expected owner."
+        );
+
+        assertTrue(
+            resultSet.getBoolean(1),
+            "The cleanup function must be owned by dovaryn_migrator."
+        );
+
+        assertTrue(
+            resultSet.getBoolean(2),
+            "The cleanup function must use SECURITY DEFINER."
+        );
+
+        assertTrue(
+            resultSet.getBoolean(3),
+            "The cleanup function search_path must be fixed."
+        );
+
+        assertFalse(
+            resultSet.next(),
+            "Only one operations cleanup function is expected."
+        );
+      }
+    }
+
+    SQLException exception = assertThrows(
+        SQLException.class,
+        () -> executeAsApp(
+            "SELECT operations.delete_expired_job_executions("
+                + (MINIMUM_RETENTION_SECONDS - 1) + ")"
+        ),
+        "The database function must reject retention below 14 days."
+    );
+
+    assertEquals(
+        CHECK_VIOLATION,
+        exception.getSQLState(),
+        "Expected check violation (23514) for retention below 14 days."
+    );
+  }
+
+  @Test
+  @DisplayName("Runtime can execute controlled cleanup and preserve latest successful execution")
+  void shouldAllowRuntimeRoleToExecuteControlledCleanup() throws SQLException {
+    List<Long> executionIds = insertExpiredSuccessfulExecutions();
+
+    try {
+      assertEquals(
+          2,
+          executionIds.size(),
+          "Two historical successful executions must be inserted."
+      );
+
+      long oldestExecutionId = executionIds.get(0);
+      long latestSuccessfulExecutionId = executionIds.get(1);
+
+      int deletedCount = executeCleanupAsApp(MINIMUM_RETENTION_SECONDS);
+
+      assertTrue(
+          deletedCount >= 1,
+          "The runtime role must delete expired job history through the controlled function."
+      );
+
+      assertNull(
+          findJobExecutionStatusAsMigrator(oldestExecutionId),
+          "The older successful execution must be deleted."
+      );
+
+      assertEquals(
+          "SUCCEEDED",
+          findJobExecutionStatusAsMigrator(latestSuccessfulExecutionId),
+          "The latest successful execution must be preserved."
+      );
+    } finally {
+      deleteJobExecutionsAsMigrator(executionIds);
     }
   }
 
@@ -412,13 +792,21 @@ class LeastPrivilegeSmokeTests {
         CORE_SCHEMA + ".transactions_reject_change()",
         CORE_SCHEMA + ".validate_user_identity_before_insert()",
         CORE_SCHEMA + ".prevent_user_identity_update()",
-        CORE_SCHEMA + ".protect_system_migration_identity()"
+        CORE_SCHEMA + ".protect_system_migration_identity()",
+        OPERATIONS_SCHEMA + ".job_executions_guard_update()",
+        OPERATIONS_SCHEMA + ".job_executions_reject_recent_delete()",
+        OPERATIONS_SCHEMA + "." + OPERATIONS_FINDING_GUARD_FUNCTION
     );
 
     for (String function : triggerFunctions) {
       assertFalse(
           privilegeQueries.appCanExecuteFunction(function),
           () -> "Runtime role must not directly execute trigger function: " + function
+      );
+
+      assertFalse(
+          privilegeQueries.publicCanExecuteFunction(function),
+          () -> "PUBLIC must not directly execute trigger function: " + function
       );
     }
   }
@@ -505,6 +893,14 @@ class LeastPrivilegeSmokeTests {
   }
 
   @Test
+  @DisplayName("Runtime role can lock job executions with FOR SHARE")
+  void shouldLockJobExecutionForShare() {
+    assertDoesNotThrow(() -> executeAsApp(
+        "SELECT id FROM " + OPERATIONS_SCHEMA + ".job_executions FOR SHARE"
+    ));
+  }
+
+  @Test
   @DisplayName("Runtime role can do the work it needs")
   void shouldAllowRuntimeOperations() {
     List<String> allowed = List.of(
@@ -519,6 +915,7 @@ class LeastPrivilegeSmokeTests {
         "SELECT 1 FROM core.savings_accounts LIMIT 1",
         "SELECT 1 FROM core.transactions LIMIT 1",
         "SELECT 1 FROM core.users LIMIT 1",
+        "SELECT 1 FROM operations.job_executions LIMIT 1",
 
         // Accounts: permitted UPDATE columns
         "UPDATE core.accounts "
@@ -555,6 +952,43 @@ class LeastPrivilegeSmokeTests {
             + "updated_at = updated_at, "
             + "role = role "
             + "WHERE false",
+
+        // Job history: permitted INSERT columns.
+        """
+        INSERT INTO operations.job_executions (
+            job_name,
+            execution_trigger,
+            reference_date
+        )
+        SELECT
+            'BALANCE_RECONCILIATION',
+            'SCHEDULED',
+            NULL
+        WHERE FALSE
+        """,
+
+        // Job history: permitted UPDATE columns.
+        // finished_at is deliberately excluded.
+        """
+        UPDATE operations.job_executions
+        SET status = status,
+            processed_count = processed_count,
+            affected_count = affected_count,
+            failed_count = failed_count,
+            error_type = error_type
+        WHERE FALSE
+        """,
+
+        // Findings: INSERT is permitted, while other modifications are not.
+        """
+        INSERT INTO operations.reconciliation_findings (
+            execution_id,
+            account_id,
+            balance_mismatch
+        )
+        SELECT 1, 1, TRUE
+        WHERE FALSE
+        """,
 
         // Employee ID generation: function execution is permitted.
         "SELECT core.next_employee_id()",
@@ -596,7 +1030,8 @@ class LeastPrivilegeSmokeTests {
         CORE_SCHEMA + ".clients",
         CORE_SCHEMA + ".savings_accounts",
         CORE_SCHEMA + ".transactions",
-        CORE_SCHEMA + ".transaction_idempotency_requests"
+        CORE_SCHEMA + ".transaction_idempotency_requests",
+        OPERATIONS_SCHEMA + ".reconciliation_findings"
     );
 
     for (String table : insertableTables) {
@@ -606,7 +1041,53 @@ class LeastPrivilegeSmokeTests {
       );
     }
 
+    // Job executions: INSERT is granted only at the column level.
+
+    List<String> insertableJobExecutionColumns = List.of(
+        "job_name",
+        "execution_trigger",
+        "reference_date"
+    );
+
+    for (String column : insertableJobExecutionColumns) {
+      assertTrue(
+          privilegeQueries.appHasColumnPrivilege(
+              OPERATIONS_SCHEMA + ".job_executions",
+              column,
+              "INSERT"
+          ),
+          () -> "Expected INSERT privilege on operations.job_executions." + column
+      );
+    }
+
+    assertFalse(
+        privilegeQueries.appHasTablePrivilege(
+            OPERATIONS_SCHEMA + ".job_executions",
+            "INSERT"
+        ),
+        "Runtime role must not have table-level INSERT on job_executions."
+    );
+
+    assertFalse(
+        privilegeQueries.appHasColumnPrivilege(
+            OPERATIONS_SCHEMA + ".job_executions",
+            "finished_at",
+            "INSERT"
+        ),
+        "Runtime role must not insert finished_at."
+    );
+
+    assertFalse(
+        privilegeQueries.appHasColumnPrivilege(
+            OPERATIONS_SCHEMA + ".job_executions",
+            "status",
+            "INSERT"
+        ),
+        "Runtime role must not explicitly insert status."
+    );
+
     // Users: INSERT is granted only at the column level.
+
     List<String> insertableUserColumns = List.of(
         "employee_id",
         "full_name",
@@ -646,6 +1127,7 @@ class LeastPrivilegeSmokeTests {
     );
 
     // full_name is insert-only after the legacy backfill.
+
     assertFalse(
         privilegeQueries.appHasColumnPrivilege(
             CORE_SCHEMA + ".users",
@@ -656,6 +1138,7 @@ class LeastPrivilegeSmokeTests {
     );
 
     // The employee sequence must not be directly accessible.
+
     for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
       assertFalse(
           privilegeQueries.appHasSequencePrivilege(
@@ -672,7 +1155,7 @@ class LeastPrivilegeSmokeTests {
   @DisplayName("Runtime role is denied everything beyond its policy")
   void shouldDenyOperationsOutsidePolicy() {
     List<String> denied = List.of(
-        // Financial and audit history are append-only
+        // Financial and audit history are append-only.
         "DELETE FROM core.transactions WHERE false",
         "UPDATE core.transactions SET amount = amount WHERE false",
         "DELETE FROM audit.audit_events WHERE false",
@@ -686,22 +1169,57 @@ class LeastPrivilegeSmokeTests {
         "TRUNCATE TABLE audit.audit_event_query_snapshots, "
             + "audit.audit_event_query_snapshot_items",
 
-        // Physical deletion is forbidden
+        // Physical deletion is forbidden.
         "DELETE FROM core.accounts WHERE false",
         "DELETE FROM core.users WHERE false",
         "DELETE FROM core.clients WHERE false",
         "DELETE FROM core.checking_accounts WHERE false",
 
-        // TRUNCATE is a separate privilege from DELETE
+        // TRUNCATE is a separate privilege from DELETE.
         "TRUNCATE TABLE core.transactions",
         "TRUNCATE TABLE audit.audit_events",
         "TRUNCATE TABLE core.accounts CASCADE",
 
-        // Physical deletion of the remaining business tables
+        // Physical deletion of the remaining business tables.
         "DELETE FROM core.addresses WHERE false",
         "DELETE FROM core.savings_accounts WHERE false",
 
-        // Forbidden UPDATE columns
+        // Job history: direct DELETE and TRUNCATE are forbidden.
+        "DELETE FROM operations.job_executions WHERE false",
+        "TRUNCATE TABLE operations.job_executions",
+
+        // Job history: finished_at is controlled by the database.
+        "UPDATE operations.job_executions "
+            + "SET finished_at = finished_at WHERE false",
+        """
+        INSERT INTO operations.job_executions (
+            job_name,
+            execution_trigger,
+            finished_at
+        )
+        VALUES (
+            'BALANCE_RECONCILIATION',
+            'SCHEDULED',
+            CURRENT_TIMESTAMP
+        )
+        """,
+
+        // Job history: other non-permitted UPDATE columns.
+        "UPDATE operations.job_executions SET job_name = job_name WHERE false",
+        "UPDATE operations.job_executions "
+            + "SET execution_trigger = execution_trigger WHERE false",
+        "UPDATE operations.job_executions "
+            + "SET reference_date = reference_date WHERE false",
+        "UPDATE operations.job_executions SET started_at = started_at WHERE false",
+
+        // Findings are insert-only for the runtime role.
+        "SELECT 1 FROM operations.reconciliation_findings",
+        "UPDATE operations.reconciliation_findings "
+            + "SET balance_mismatch = balance_mismatch WHERE false",
+        "DELETE FROM operations.reconciliation_findings WHERE false",
+        "TRUNCATE TABLE operations.reconciliation_findings",
+
+        // Forbidden UPDATE columns.
         "UPDATE core.accounts SET id = id WHERE false",
         "UPDATE core.accounts SET client_id = client_id WHERE false",
         "UPDATE core.accounts SET account_number = account_number WHERE false",
@@ -758,10 +1276,17 @@ class LeastPrivilegeSmokeTests {
         // Runtime cannot create objects in application, metadata, or public schemas.
         "CREATE TABLE core.privilege_smoke_probe (id integer)",
         "CREATE TABLE flyway.privilege_smoke_probe (id integer)",
+        "CREATE TABLE audit.privilege_smoke_probe (id integer)",
+        "CREATE TABLE operations.privilege_smoke_probe (id integer)",
         "CREATE TABLE public.privilege_smoke_probe (id integer)",
 
         // Runtime role cannot invoke administrative functions.
-        "SELECT dovaryn_admin.revoke_migrator_create_on_public()"
+        "SELECT dovaryn_admin.revoke_migrator_create_on_public()",
+
+        // Runtime role cannot directly invoke trigger functions.
+        "SELECT operations.job_executions_guard_update()",
+        "SELECT operations.job_executions_reject_recent_delete()",
+        "SELECT operations.reconciliation_findings_guard_insert()"
     );
 
     for (String sql : denied) {
@@ -802,7 +1327,9 @@ class LeastPrivilegeSmokeTests {
     assertEquals(PERMISSION_DENIED, exception.getSQLState());
 
     assertFalse(
-        privilegeQueries.appCanExecuteFunction(AUDIT_SCHEMA + ".audit_events_reject_change()"),
+        privilegeQueries.appCanExecuteFunction(
+            AUDIT_SCHEMA + ".audit_events_reject_change()"
+        ),
         "The callback must revoke unexpected EXECUTE privileges on trigger functions."
     );
 
@@ -814,6 +1341,66 @@ class LeastPrivilegeSmokeTests {
     assertFalse(
         privilegeQueries.publicCanExecuteFunction(CORE_SCHEMA + ".trim_java(text)"),
         "The callback must revoke unexpected EXECUTE privileges granted to PUBLIC."
+    );
+
+    assertFalse(
+        privilegeQueries.appHasTablePrivilege(
+            OPERATIONS_SCHEMA + ".job_executions",
+            "DELETE"
+        ),
+        "The callback must revoke unexpected DELETE privileges on job_executions."
+    );
+
+    assertFalse(
+        privilegeQueries.appHasColumnPrivilege(
+            OPERATIONS_SCHEMA + ".job_executions",
+            "finished_at",
+            "UPDATE"
+        ),
+        "The callback must revoke unexpected UPDATE privileges on finished_at."
+    );
+
+    assertFalse(
+        privilegeQueries.appHasTablePrivilege(
+            OPERATIONS_SCHEMA + ".reconciliation_findings",
+            "DELETE"
+        ),
+        "The callback must revoke unexpected DELETE privileges on reconciliation_findings."
+    );
+
+    assertFalse(
+        privilegeQueries.appCanExecuteFunction(
+            OPERATIONS_SCHEMA + ".job_executions_guard_update()"
+        ),
+        "The callback must revoke direct execution of operations trigger functions."
+    );
+
+    assertFalse(
+        privilegeQueries.appCanExecuteFunction(
+            OPERATIONS_SCHEMA + "." + OPERATIONS_FINDING_GUARD_FUNCTION
+        ),
+        "The callback must revoke direct execution of the reconciliation finding trigger function."
+    );
+
+    assertFalse(
+        privilegeQueries.publicCanExecuteFunction(
+            OPERATIONS_SCHEMA + "." + OPERATIONS_FINDING_GUARD_FUNCTION
+        ),
+        "The callback must revoke PUBLIC execution of the reconciliation finding trigger function."
+    );
+
+    assertTrue(
+        privilegeQueries.appCanExecuteFunction(
+            OPERATIONS_SCHEMA + "." + OPERATIONS_CLEANUP_FUNCTION
+        ),
+        "The callback must restore the required cleanup function grant."
+    );
+
+    assertFalse(
+        privilegeQueries.publicCanExecuteFunction(
+            OPERATIONS_SCHEMA + "." + OPERATIONS_CLEANUP_FUNCTION
+        ),
+        "The callback must revoke PUBLIC execution of the cleanup function."
     );
 
     assertFalse(
@@ -875,7 +1462,9 @@ class LeastPrivilegeSmokeTests {
         }
 
         assertFalse(
-            privilegeQueries.appCanExecuteFunction(CORE_SCHEMA + ".privilege_default_probe()"),
+            privilegeQueries.appCanExecuteFunction(
+                CORE_SCHEMA + ".privilege_default_probe()"
+            ),
             "A new function must not grant EXECUTE to the runtime role."
         );
 
@@ -904,6 +1493,36 @@ class LeastPrivilegeSmokeTests {
         );
       }
     }
+  }
+
+  @Test
+  @DisplayName("Reconciliation findings insert guard trigger exists and is enabled")
+  void shouldKeepReconciliationFindingsGuardTriggerEnabled() throws SQLException {
+    String sql =
+        """
+        SELECT tgname
+        FROM pg_catalog.pg_trigger
+        WHERE tgrelid = 'operations.reconciliation_findings'::regclass
+          AND NOT tgisinternal
+          AND tgenabled IN ('O', 'A')
+        """;
+
+    List<String> enabled = new ArrayList<>();
+
+    try (Connection connection = openMigratorConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+
+      while (resultSet.next()) {
+        enabled.add(resultSet.getString(1));
+      }
+    }
+
+    assertTrue(
+        enabled.contains("trg_reconciliation_findings_guard_insert"),
+        () -> "The reconciliation findings guard trigger is missing or disabled. Enabled: "
+            + enabled
+    );
   }
 
   @Test
@@ -936,6 +1555,102 @@ class LeastPrivilegeSmokeTests {
         )),
         () -> "Missing or disabled ledger triggers. Enabled: " + enabled
     );
+  }
+
+  private static List<Long> insertExpiredSuccessfulExecutions() throws SQLException {
+    String sql =
+        """
+        WITH inserted AS (
+            INSERT INTO operations.job_executions (
+                job_name,
+                execution_trigger,
+                status,
+                started_at,
+                finished_at
+            )
+            VALUES
+                (
+                    'SNAPSHOT_CLEANUP',
+                    'SCHEDULED',
+                    'SUCCEEDED',
+                    CURRENT_TIMESTAMP - INTERVAL '16 days',
+                    CURRENT_TIMESTAMP - INTERVAL '15 days'
+                ),
+                (
+                    'SNAPSHOT_CLEANUP',
+                    'SCHEDULED',
+                    'SUCCEEDED',
+                    CURRENT_TIMESTAMP - INTERVAL '15 days',
+                    CURRENT_TIMESTAMP - INTERVAL '14 days 12 hours'
+                )
+            RETURNING id, finished_at
+        )
+        SELECT id
+        FROM inserted
+        ORDER BY finished_at
+        """;
+
+    List<Long> executionIds = new ArrayList<>();
+
+    try (Connection connection = openMigratorConnection();
+         Statement statement = connection.createStatement();
+         ResultSet resultSet = statement.executeQuery(sql)) {
+
+      while (resultSet.next()) {
+        executionIds.add(resultSet.getLong(1));
+      }
+    }
+
+    return executionIds;
+  }
+
+  private static int executeCleanupAsApp(long retentionSeconds) throws SQLException {
+    String sql = "SELECT operations.delete_expired_job_executions(?)";
+
+    try (Connection connection = openAppConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setLong(1, retentionSeconds);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        assertTrue(resultSet.next(), "The cleanup function must return a deleted-row count.");
+        int deletedCount = resultSet.getInt(1);
+        assertFalse(resultSet.next(), "The cleanup function must return exactly one row.");
+        return deletedCount;
+      }
+    }
+  }
+
+  private static String findJobExecutionStatusAsMigrator(long executionId) throws SQLException {
+    String sql = "SELECT status FROM operations.job_executions WHERE id = ?";
+
+    try (Connection connection = openMigratorConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setLong(1, executionId);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        return resultSet.next() ? resultSet.getString(1) : null;
+      }
+    }
+  }
+
+  private static void deleteJobExecutionsAsMigrator(List<Long> executionIds)
+      throws SQLException {
+
+    if (executionIds.isEmpty()) {
+      return;
+    }
+
+    String sql = "DELETE FROM operations.job_executions WHERE id = ?";
+
+    try (Connection connection = openMigratorConnection();
+         PreparedStatement statement = connection.prepareStatement(sql)) {
+      for (Long executionId : executionIds) {
+        statement.setLong(1, executionId);
+        statement.addBatch();
+      }
+
+      statement.executeBatch();
+    }
   }
 
   private static Connection openMigratorConnection() throws SQLException {
@@ -972,6 +1687,46 @@ class LeastPrivilegeSmokeTests {
     statement.execute(
         "GRANT EXECUTE ON FUNCTION " + CORE_SCHEMA
             + ".trim_java(TEXT) TO PUBLIC"
+    );
+
+    // Deliberately grant excessive operations privileges.
+    // The next callback execution must revoke them.
+
+    statement.execute(
+        "GRANT DELETE ON TABLE operations.job_executions TO "
+            + quotedAppUser
+    );
+
+    statement.execute(
+        "GRANT UPDATE (finished_at) ON TABLE operations.job_executions TO "
+            + quotedAppUser
+    );
+
+    statement.execute(
+        "GRANT DELETE ON TABLE operations.reconciliation_findings TO "
+            + quotedAppUser
+    );
+
+    statement.execute(
+        "GRANT EXECUTE ON FUNCTION "
+            + "operations.job_executions_guard_update() TO "
+            + quotedAppUser
+    );
+
+    statement.execute(
+        "GRANT EXECUTE ON FUNCTION "
+            + "operations.reconciliation_findings_guard_insert() TO "
+            + quotedAppUser
+    );
+
+    statement.execute(
+        "GRANT EXECUTE ON FUNCTION "
+            + "operations.reconciliation_findings_guard_insert() TO PUBLIC"
+    );
+
+    statement.execute(
+        "GRANT EXECUTE ON FUNCTION "
+            + "operations.delete_expired_job_executions(BIGINT) TO PUBLIC"
     );
   }
 

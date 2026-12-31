@@ -38,6 +38,7 @@ src/main/java/com/lcsalvess/dovaryn
 ├── repository/             # Persistence repositories and query support
 │   ├── audit/              # Audit event and audit snapshot repositories
 │   ├── idempotency/        # Transaction idempotency persistence
+│   ├── operations/         # Job execution history (JDBC)
 │   ├── specification/      # Dynamic query specifications and filters
 │   └── transaction/
 │       └── reconciliation/ # Balance reconciliation repository and projections
@@ -49,6 +50,7 @@ src/main/java/com/lcsalvess/dovaryn
 │   │   ├── query/          # Audit query dispatching and snapshots
 │   │   └── recording/      # Detached audit recording and supporting components
 │   ├── client/             # Client operations and persistence orchestration
+│   ├── operations/         # Job execution recording and startup recovery
 │   ├── security/           # Authentication, JWT, password changes, and rate limiting
 │   │   ├── authentication/
 │   │   ├── jwt/

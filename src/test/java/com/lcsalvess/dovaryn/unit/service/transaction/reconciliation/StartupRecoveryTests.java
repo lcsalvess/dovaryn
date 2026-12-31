@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import com.lcsalvess.dovaryn.entity.operations.ExecutionTrigger;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationJob;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationStartupRecovery;
 import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
@@ -61,20 +62,20 @@ class StartupRecoveryTests {
 
     @Test
     void shouldRunReconciliationOnceWhenStartupExecutionSucceeds() {
-      when(balanceReconciliationJob.reconcile()).thenReturn(0);
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP)).thenReturn(0);
 
       startupRecovery.onApplicationReady();
 
-      verify(balanceReconciliationJob, times(1)).reconcile();
+      verify(balanceReconciliationJob, times(1)).reconcile(ExecutionTrigger.STARTUP);
     }
 
     @Test
     void shouldNotRetryWhenReconciliationFindsAffectedAccounts() {
-      when(balanceReconciliationJob.reconcile()).thenReturn(2);
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP)).thenReturn(2);
 
       startupRecovery.onApplicationReady();
 
-      verify(balanceReconciliationJob, times(1)).reconcile();
+      verify(balanceReconciliationJob, times(1)).reconcile(ExecutionTrigger.STARTUP);
     }
   }
 
@@ -84,23 +85,23 @@ class StartupRecoveryTests {
 
     @Test
     void shouldRetryWhenFirstStartupAttemptFails() {
-      when(balanceReconciliationJob.reconcile())
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP))
           .thenThrow(new IllegalStateException("Temporary database failure"))
           .thenReturn(0);
 
       startupRecovery.onApplicationReady();
 
-      verify(balanceReconciliationJob, times(2)).reconcile();
+      verify(balanceReconciliationJob, times(2)).reconcile(ExecutionTrigger.STARTUP);
     }
 
     @Test
     void shouldStopAfterMaximumAttemptsWhenEveryAttemptFails() {
-      when(balanceReconciliationJob.reconcile())
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP))
           .thenThrow(new IllegalStateException("Database unavailable"));
 
       startupRecovery.onApplicationReady();
 
-      verify(balanceReconciliationJob, times(3)).reconcile();
+      verify(balanceReconciliationJob, times(3)).reconcile(ExecutionTrigger.STARTUP);
     }
 
     @Test
@@ -110,7 +111,7 @@ class StartupRecoveryTests {
           new SyncTaskExecutor()
       );
 
-      when(balanceReconciliationJob.reconcile())
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP))
           .thenThrow(new IllegalStateException(SENSITIVE_EXCEPTION_MESSAGE));
 
       // Force Thread.sleep() to throw InterruptedException immediately.
@@ -124,7 +125,7 @@ class StartupRecoveryTests {
             "The interrupted status must be restored."
         );
 
-        verify(balanceReconciliationJob, times(1)).reconcile();
+        verify(balanceReconciliationJob, times(1)).reconcile(ExecutionTrigger.STARTUP);
 
         List<ILoggingEvent> warnings =
             StartupRecoveryTests.this.eventsAt(Level.WARN);
@@ -163,7 +164,7 @@ class StartupRecoveryTests {
 
     @Test
     void shouldNotExposeExceptionDetailsWhenRetrying() {
-      when(balanceReconciliationJob.reconcile())
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP))
           .thenThrow(new IllegalStateException(SENSITIVE_EXCEPTION_MESSAGE))
           .thenReturn(0);
 
@@ -185,7 +186,7 @@ class StartupRecoveryTests {
 
     @Test
     void shouldNotExposeExceptionDetailsAfterMaximumAttempts() {
-      when(balanceReconciliationJob.reconcile())
+      when(balanceReconciliationJob.reconcile(ExecutionTrigger.STARTUP))
           .thenThrow(new IllegalStateException(SENSITIVE_EXCEPTION_MESSAGE));
 
       startupRecovery.onApplicationReady();
@@ -216,7 +217,7 @@ class StartupRecoveryTests {
           errors.getFirst()
       );
 
-      verify(balanceReconciliationJob, times(3)).reconcile();
+      verify(balanceReconciliationJob, times(3)).reconcile(ExecutionTrigger.STARTUP);
     }
 
     @Test

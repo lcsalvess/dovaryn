@@ -10,6 +10,9 @@ import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import com.lcsalvess.dovaryn.entity.operations.ExecutionTrigger;
+import com.lcsalvess.dovaryn.entity.operations.JobName;
+import com.lcsalvess.dovaryn.service.operations.JobExecutionRecorder;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationJob;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationResult;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.BalanceReconciliationService;
@@ -17,6 +20,7 @@ import com.lcsalvess.dovaryn.service.transaction.reconciliation.metrics.BalanceR
 import com.lcsalvess.dovaryn.support.logging.LogCaptureExtension;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.TreeMap;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +42,9 @@ class ReconciliationJobTests {
   @Mock
   private BalanceReconciliationMetrics balanceReconciliationMetrics;
 
+  @Mock
+  private JobExecutionRecorder jobExecutionRecorder;
+
   private BalanceReconciliationJob job;
 
   @RegisterExtension
@@ -48,7 +55,8 @@ class ReconciliationJobTests {
   void setUp() {
     job = new BalanceReconciliationJob(
         balanceReconciliationService,
-        balanceReconciliationMetrics
+        balanceReconciliationMetrics,
+        jobExecutionRecorder
     );
 
     // Execute the supplied operation to preserve the job's execution flow.
@@ -71,7 +79,7 @@ class ReconciliationJobTests {
       when(balanceReconciliationService.reconcile())
           .thenReturn(reconciliationResult);
 
-      int affected = job.reconcile();
+      int affected = job.reconcile(ExecutionTrigger.SCHEDULED);
 
       assertThat(affected).isZero();
 
@@ -85,6 +93,14 @@ class ReconciliationJobTests {
       verify(balanceReconciliationService).reconcile();
       verify(balanceReconciliationMetrics).recordExecution(any());
       verify(balanceReconciliationMetrics).recordSuccess(reconciliationResult);
+      verify(jobExecutionRecorder).start(
+          JobName.BALANCE_RECONCILIATION,
+          ExecutionTrigger.SCHEDULED
+      );
+      verify(jobExecutionRecorder).succeedReconciliation(
+          OptionalLong.empty(),
+          reconciliationResult
+      );
     }
   }
 
@@ -105,7 +121,7 @@ class ReconciliationJobTests {
       when(balanceReconciliationService.reconcile())
           .thenReturn(reconciliationResult);
 
-      int affected = job.reconcile();
+      int affected = job.reconcile(ExecutionTrigger.SCHEDULED);
 
       assertThat(affected).isEqualTo(2);
 
@@ -136,7 +152,7 @@ class ReconciliationJobTests {
       when(balanceReconciliationService.reconcile())
           .thenReturn(reconciliationResult);
 
-      int affected = job.reconcile();
+      int affected = job.reconcile(ExecutionTrigger.SCHEDULED);
 
       assertThat(affected).isEqualTo(2);
 
@@ -169,7 +185,7 @@ class ReconciliationJobTests {
       when(balanceReconciliationService.reconcile())
           .thenReturn(reconciliationResult);
 
-      int affected = job.reconcile();
+      int affected = job.reconcile(ExecutionTrigger.SCHEDULED);
 
       // Accounts 1, 2 and 3: account 2 has both findings.
       assertThat(affected).isEqualTo(3);
@@ -205,7 +221,7 @@ class ReconciliationJobTests {
       when(balanceReconciliationService.reconcile())
           .thenReturn(reconciliationResult);
 
-      job.reconcile();
+      job.reconcile(ExecutionTrigger.SCHEDULED);
 
       assertThat(logMessages(Level.ERROR))
           .contains(
@@ -231,8 +247,10 @@ class ReconciliationJobTests {
       when(balanceReconciliationService.reconcile())
           .thenThrow(failure);
 
-      assertThatThrownBy(() -> job.reconcile())
+      assertThatThrownBy(() -> job.reconcile(ExecutionTrigger.SCHEDULED))
           .isSameAs(failure);
+
+      verify(jobExecutionRecorder).fail(OptionalLong.empty(), failure);
 
       verify(balanceReconciliationMetrics).recordExecution(any());
       verify(balanceReconciliationMetrics, never())
@@ -304,7 +322,7 @@ class ReconciliationJobTests {
   private BalanceReconciliationResult result(
       Map<Long, BalanceReconciliationResult.Finding> findings
   ) {
-    return new BalanceReconciliationResult(new TreeMap<>(findings));
+    return new BalanceReconciliationResult(new TreeMap<>(findings), findings.size());
   }
 
   private BalanceReconciliationResult.Finding mismatchFinding() {

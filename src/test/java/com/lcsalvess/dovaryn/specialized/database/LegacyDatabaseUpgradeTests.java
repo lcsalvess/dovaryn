@@ -86,7 +86,7 @@ class LegacyDatabaseUpgradeTests {
 
   private static final int CORE_SCHEMA_RENAME_VERSION = 37;
 
-  private static final int FINAL_VERSION = 38;
+  private static final int FINAL_VERSION = 39;
 
   private static final String AUDIT_SCHEMA = "audit";
 
@@ -191,6 +191,11 @@ class LegacyDatabaseUpgradeTests {
       assertNull(
           schemaNameOrNull(admin, AUDIT_SCHEMA),
           "The audit schema must not already exist."
+      );
+
+      assertNull(
+          schemaNameOrNull(admin, "operations"),
+          "The operations schema must not already exist."
       );
 
       assertDatabaseIsEmpty(
@@ -478,7 +483,7 @@ class LegacyDatabaseUpgradeTests {
       );
 
       // -----------------------------------------------------------
-      // Phase 6: apply V37 and V38, including the final afterMigrate callback.
+      // Phase 6: apply V37 to V39, including the final afterMigrate callback.
       // -----------------------------------------------------------
 
       migrateFinalVersion(
@@ -506,7 +511,7 @@ class LegacyDatabaseUpgradeTests {
 
       assertTrue(
           migrationSucceeded(admin, FINAL_VERSION),
-          "V38 must be successfully recorded."
+          "V39 must be successfully recorded."
       );
 
       assertNull(

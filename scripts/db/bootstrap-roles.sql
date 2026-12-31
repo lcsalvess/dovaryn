@@ -233,6 +233,27 @@ GRANT USAGE, CREATE ON SCHEMA audit
     TO dovaryn_migrator;
 
 -- ============================================================
+-- Dedicated operations schema
+-- ============================================================
+
+-- V39 creates the job execution history in this schema.
+CREATE SCHEMA IF NOT EXISTS operations
+    AUTHORIZATION dovaryn_migrator;
+
+ALTER SCHEMA operations
+    OWNER TO dovaryn_migrator;
+
+REVOKE ALL ON SCHEMA operations
+    FROM PUBLIC, dovaryn_api;
+
+-- Runtime can resolve operations objects but cannot create schema objects.
+GRANT USAGE ON SCHEMA operations
+    TO dovaryn_api;
+
+GRANT USAGE, CREATE ON SCHEMA operations
+    TO dovaryn_migrator;
+
+-- ============================================================
 -- Dedicated Flyway metadata schema
 -- ============================================================
 
@@ -563,7 +584,7 @@ COMMIT;
 -- successfully applied.
 --
 -- Once V35 is recorded, rerunning this script revokes that access.
--- The afterMigrate callback also revokes it, after V38 has succeeded.
+-- The afterMigrate callback also revokes it when it succeeds.
 --
 -- The Flyway history table may currently reside in:
 --   - flyway: dedicated metadata schema;

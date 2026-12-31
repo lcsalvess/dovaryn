@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Durable job history in the new `operations` schema (V39), recording balance reconciliation executions and findings. Run `scripts/db/bootstrap-roles.sql` before migrating.
+- Job history is retained for 14 days by default, keeping the last successful execution of each job.
+- The last successful reconciliation gauges are restored from the job history at startup.
 - RESTful API for authentication, user management, client management, bank accounts, and financial transactions.
 - User management with role assignment, filtering, pagination, deactivation, and reactivation.
 - Client registration, lookup, listing, and partial updates, including address information.

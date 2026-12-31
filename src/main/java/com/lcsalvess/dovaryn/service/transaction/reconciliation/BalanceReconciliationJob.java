@@ -1,7 +1,11 @@
 package com.lcsalvess.dovaryn.service.transaction.reconciliation;
 
+import com.lcsalvess.dovaryn.entity.operations.ExecutionTrigger;
+import com.lcsalvess.dovaryn.entity.operations.JobName;
+import com.lcsalvess.dovaryn.service.operations.JobExecutionRecorder;
 import com.lcsalvess.dovaryn.service.transaction.reconciliation.metrics.BalanceReconciliationMetrics;
 import com.lcsalvess.dovaryn.util.time.AppTimeZone;
+import java.util.OptionalLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -23,13 +27,16 @@ public class BalanceReconciliationJob {
 
   private final BalanceReconciliationService balanceReconciliationService;
   private final BalanceReconciliationMetrics balanceReconciliationMetrics;
+  private final JobExecutionRecorder jobExecutionRecorder;
 
   public BalanceReconciliationJob(
       BalanceReconciliationService balanceReconciliationService,
-      BalanceReconciliationMetrics balanceReconciliationMetrics
+      BalanceReconciliationMetrics balanceReconciliationMetrics,
+      JobExecutionRecorder jobExecutionRecorder
   ) {
     this.balanceReconciliationService = balanceReconciliationService;
     this.balanceReconciliationMetrics = balanceReconciliationMetrics;
+    this.jobExecutionRecorder = jobExecutionRecorder;
   }
 
   /**
@@ -41,7 +48,7 @@ public class BalanceReconciliationJob {
   @Scheduled(cron = "${core.balance.reconciliation.cron}", zone = AppTimeZone.ID)
   public void run() {
     try {
-      reconcile();
+      reconcile(ExecutionTrigger.SCHEDULED);
     } catch (RuntimeException ex) {
       log.error(
           "Scheduled balance reconciliation failed. exceptionType={}",
@@ -55,19 +62,31 @@ public class BalanceReconciliationJob {
    *
    * @return the number of distinct accounts with balance or transaction history discrepancies
    */
-  public int reconcile() {
+  public int reconcile(ExecutionTrigger trigger) {
     return balanceReconciliationMetrics.recordExecution(
-        this::performReconciliation
+        () -> performReconciliation(trigger)
     );
   }
 
-  private int performReconciliation() {
-    BalanceReconciliationResult result =
-        balanceReconciliationService.reconcile();
+  private int performReconciliation(ExecutionTrigger trigger) {
+    OptionalLong executionId = jobExecutionRecorder.start(
+        JobName.BALANCE_RECONCILIATION,
+        trigger
+    );
+
+    BalanceReconciliationResult result;
+
+    try {
+      result = balanceReconciliationService.reconcile();
+    } catch (RuntimeException ex) {
+      jobExecutionRecorder.fail(executionId, ex);
+      throw ex;
+    }
 
     if (!result.hasDiscrepancies()) {
       log.info("Balance reconciliation completed: no mismatches found.");
 
+      jobExecutionRecorder.succeedReconciliation(executionId, result);
       balanceReconciliationMetrics.recordSuccess(result);
 
       return 0;
@@ -94,6 +113,7 @@ public class BalanceReconciliationJob {
         result.affectedAccountCount()
     );
 
+    jobExecutionRecorder.succeedReconciliation(executionId, result);
     balanceReconciliationMetrics.recordSuccess(result);
 
     return result.affectedAccountCount();
