@@ -85,4 +85,12 @@ public interface BalanceReconciliationRepository
       nativeQuery = true
   )
   List<BalanceChainBreak> findBalanceChainBreaks();
+
+  /**
+   * Counts the accounts covered by the reconciliation.
+   *
+   * @return the total number of accounts
+   */
+  @Query(value = "SELECT COUNT(*) FROM accounts", nativeQuery = true)
+  long countAccounts();
 }

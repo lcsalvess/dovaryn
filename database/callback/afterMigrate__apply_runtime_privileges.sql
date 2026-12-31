@@ -169,6 +169,15 @@ $$
                 'Cannot apply the audit runtime privilege policy before V38 has completed successfully.';
         END IF;
 
+        IF NOT EXISTS (SELECT 1
+                       FROM flyway.flyway_schema_history
+                       WHERE version = '39'
+                         AND type = 'SQL'
+                         AND success) THEN
+            RAISE EXCEPTION
+                'Cannot apply the operations runtime privilege policy before V39 has completed successfully.';
+        END IF;
+
         -- ============================================================
         -- SECURITY DEFINER function invariant
         -- ============================================================
@@ -198,6 +207,33 @@ $$
                              )) THEN
             RAISE EXCEPTION
                 'next_employee_id() must be owned by dovaryn_migrator, use SECURITY DEFINER and have search_path = pg_catalog, pg_temp.';
+        END IF;
+
+        -- delete_expired_job_executions() must retain:
+        --   1. dovaryn_migrator as its owner;
+        --   2. SECURITY DEFINER;
+        --   3. a pinned search_path with pg_temp last.
+        --
+        -- The function is the only permitted runtime path for deleting
+        -- expired job execution history.
+        --
+        -- Fail startup if a future migration changes these properties.
+
+        IF NOT EXISTS (SELECT 1
+                       FROM pg_catalog.pg_proc AS p
+                       WHERE p.oid = pg_catalog.to_regprocedure(
+                               'operations.delete_expired_job_executions(bigint)'
+                                     )
+                         AND p.proowner = migrator_oid
+                         AND p.prosecdef
+                         AND COALESCE(
+                               p.proconfig @> ARRAY [
+                                   'search_path=pg_catalog, pg_temp'
+                                   ]::TEXT[],
+                               FALSE
+                             )) THEN
+            RAISE EXCEPTION
+                'operations.delete_expired_job_executions(BIGINT) must be owned by dovaryn_migrator, use SECURITY DEFINER and have search_path = pg_catalog, pg_temp.';
         END IF;
 
         -- ============================================================
@@ -235,21 +271,29 @@ $$
                 'Schema audit must be owned by dovaryn_migrator.';
         END IF;
 
+        IF NOT EXISTS (SELECT 1
+                       FROM pg_catalog.pg_namespace AS n
+                       WHERE n.nspname = 'operations'
+                         AND n.nspowner = migrator_oid) THEN
+            RAISE EXCEPTION
+                'Schema operations must be owned by dovaryn_migrator.';
+        END IF;
+
         IF EXISTS (SELECT 1
                    FROM pg_catalog.pg_class AS c
                             JOIN pg_catalog.pg_namespace AS n
                                  ON n.oid = c.relnamespace
-                   WHERE n.nspname IN ('core', 'audit')
+                   WHERE n.nspname IN ('core', 'audit', 'operations')
                      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
                      AND c.relowner <> migrator_oid)
             OR EXISTS (SELECT 1
                        FROM pg_catalog.pg_proc AS p
                                 JOIN pg_catalog.pg_namespace AS n
                                      ON n.oid = p.pronamespace
-                       WHERE n.nspname IN ('core', 'audit')
+                       WHERE n.nspname IN ('core', 'audit', 'operations')
                          AND p.proowner <> migrator_oid) THEN
             RAISE EXCEPTION
-                'All core and audit tables, sequences and functions must be owned by dovaryn_migrator.';
+                'All core, audit and operations tables, sequences and functions must be owned by dovaryn_migrator.';
         END IF;
 
         -- ============================================================
@@ -393,11 +437,11 @@ $$
         -- can be applied by dovaryn_migrator.
 
         REVOKE ALL PRIVILEGES
-            ON SCHEMA core, audit
+            ON SCHEMA core, audit, operations
             FROM PUBLIC, dovaryn_api;
 
         GRANT USAGE
-            ON SCHEMA core, audit
+            ON SCHEMA core, audit, operations
             TO dovaryn_api;
 
         -- ============================================================
@@ -414,15 +458,15 @@ $$
         -- explicitly, not through PUBLIC.
 
         REVOKE ALL PRIVILEGES
-            ON ALL TABLES IN SCHEMA core, audit
+            ON ALL TABLES IN SCHEMA core, audit, operations
             FROM PUBLIC, dovaryn_api;
 
         REVOKE ALL PRIVILEGES
-            ON ALL SEQUENCES IN SCHEMA core, audit
+            ON ALL SEQUENCES IN SCHEMA core, audit, operations
             FROM PUBLIC, dovaryn_api;
 
         REVOKE ALL PRIVILEGES
-            ON ALL FUNCTIONS IN SCHEMA core, audit
+            ON ALL FUNCTIONS IN SCHEMA core, audit, operations
             FROM PUBLIC, dovaryn_api;
 
         -- ============================================================
@@ -542,6 +586,32 @@ $$
             TO dovaryn_api;
 
         -- ============================================================
+        -- Job execution history
+        -- ============================================================
+
+        -- Runtime can:
+        --   1. read execution history;
+        --   2. insert new RUNNING executions;
+        --   3. update the permitted completion columns.
+        --
+        -- finished_at is exclusively controlled by the database trigger.
+        -- DELETE is intentionally excluded: retention is performed
+        -- through the controlled SECURITY DEFINER function.
+
+        GRANT SELECT,
+            INSERT (job_name, execution_trigger, reference_date),
+            UPDATE (status, processed_count, affected_count,
+                    failed_count, error_type)
+            ON TABLE operations.job_executions
+            TO dovaryn_api;
+
+        -- Findings are append-only for the runtime role.
+
+        GRANT INSERT
+            ON TABLE operations.reconciliation_findings
+            TO dovaryn_api;
+
+        -- ============================================================
         -- Audit history
         -- ============================================================
 
@@ -595,15 +665,94 @@ $$
         -- All functions were revoked from PUBLIC and dovaryn_api above.
 
         -- Required for employee ID generation.
+
         GRANT EXECUTE
             ON FUNCTION core.next_employee_id()
             TO dovaryn_api;
 
         -- Used by CHECK constraints and trigger WHEN expressions
         -- that enforce canonical usernames and reserved identities.
+
         GRANT EXECUTE
             ON FUNCTION core.trim_java(TEXT)
             TO dovaryn_api;
+
+        -- Required for controlled job execution history retention.
+        --
+        -- The runtime role cannot DELETE directly from
+        -- operations.job_executions. It can only invoke this function,
+        -- which enforces the retention policy and preserves the latest
+        -- successful execution of each job.
+
+        GRANT EXECUTE
+            ON FUNCTION operations.delete_expired_job_executions(BIGINT)
+            TO dovaryn_api;
+
+        -- ============================================================
+        -- Operations privilege invariants
+        -- ============================================================
+
+        -- The runtime role must never bypass the controlled retention
+        -- function through direct table privileges.
+
+        IF pg_catalog.has_table_privilege(
+                'dovaryn_api',
+                'operations.job_executions',
+                'DELETE'
+           ) THEN
+            RAISE EXCEPTION
+                'dovaryn_api must not have DELETE privilege on operations.job_executions.';
+        END IF;
+
+        IF pg_catalog.has_table_privilege(
+                'dovaryn_api',
+                'operations.job_executions',
+                'TRUNCATE'
+           ) THEN
+            RAISE EXCEPTION
+                'dovaryn_api must not have TRUNCATE privilege on operations.job_executions.';
+        END IF;
+
+        IF pg_catalog.has_column_privilege(
+                'dovaryn_api',
+                'operations.job_executions',
+                'finished_at',
+                'UPDATE'
+           ) THEN
+            RAISE EXCEPTION
+                'dovaryn_api must not have UPDATE privilege on operations.job_executions.finished_at.';
+        END IF;
+
+        -- The runtime role must have effective EXECUTE on the controlled
+        -- cleanup function.
+
+        IF NOT pg_catalog.has_function_privilege(
+                'dovaryn_api',
+                'operations.delete_expired_job_executions(BIGINT)',
+                'EXECUTE'
+               ) THEN
+            RAISE EXCEPTION
+                'dovaryn_api must have EXECUTE on operations.delete_expired_job_executions(BIGINT).';
+        END IF;
+
+        -- PUBLIC must never receive EXECUTE on the cleanup function.
+
+        IF EXISTS (SELECT 1
+                   FROM pg_catalog.pg_proc AS p
+                            CROSS JOIN LATERAL pg_catalog.aclexplode(
+                           COALESCE(
+                                   p.proacl,
+                                   pg_catalog.acldefault('f', p.proowner)
+                           )
+                                               ) AS acl
+                   WHERE p.oid = pg_catalog.to_regprocedure(
+                           'operations.delete_expired_job_executions(bigint)'
+                                 )
+                     AND acl.grantee = 0
+                     AND acl.privilege_type = 'EXECUTE') THEN
+            RAISE EXCEPTION
+                'PUBLIC must not have EXECUTE on operations.delete_expired_job_executions(BIGINT).';
+        END IF;
 
         -- ============================================================
         -- Default privileges: global
@@ -648,17 +797,17 @@ $$
         -- ============================================================
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA core, audit
+            IN SCHEMA core, audit, operations
             REVOKE ALL PRIVILEGES ON TABLES
             FROM PUBLIC, dovaryn_api;
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA core, audit
+            IN SCHEMA core, audit, operations
             REVOKE ALL PRIVILEGES ON SEQUENCES
             FROM PUBLIC, dovaryn_api;
 
         ALTER DEFAULT PRIVILEGES FOR ROLE dovaryn_migrator
-            IN SCHEMA core, audit
+            IN SCHEMA core, audit, operations
             REVOKE EXECUTE ON FUNCTIONS
             FROM PUBLIC, dovaryn_api;
 

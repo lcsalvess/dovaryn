@@ -10,7 +10,8 @@ import java.util.TreeMap;
  * @param findings reconciliation findings indexed by account identifier
  */
 public record BalanceReconciliationResult(
-    NavigableMap<Long, Finding> findings
+    NavigableMap<Long, Finding> findings,
+    int checkedAccountCount
 ) {
 
   public BalanceReconciliationResult {

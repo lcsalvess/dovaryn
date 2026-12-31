@@ -309,7 +309,12 @@ class TransactionConstraintTests
     DataAccessException exception = assertThrows(
         DataAccessException.class,
         () -> jdbcTemplate.execute(
-            "TRUNCATE TABLE transactions, transaction_idempotency_requests"
+            """
+            TRUNCATE TABLE
+                transactions,
+                transaction_idempotency_requests,
+                operations.reconciliation_findings
+            """
         )
     );
 

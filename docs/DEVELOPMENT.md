@@ -37,10 +37,11 @@ The bootstrap also provisions the schemas:
 
 - `core`, owned by `dovaryn_migrator`, for application tables, sequences, and functions (provisioned as `dovaryn_core` and renamed by V37).
 - `audit`, owned by `dovaryn_migrator`, for the audit tables, sequence, and trigger function (populated by V38).
+- `operations`, owned by `dovaryn_migrator`, for job execution history and reconciliation findings (populated by V39).
 - `flyway`, owned by `dovaryn_migrator`, for the Flyway migration history. Neither `dovaryn_api` nor `PUBLIC` has access to it.
 - `dovaryn_admin`, owned by the PostgreSQL administrator executing the script, for the restricted administrative helper used to finalize privileges.
 
-The runtime role receives `USAGE` on `core` and `audit`, but cannot create objects there. Neither `dovaryn_api` nor `PUBLIC` may create objects in `public`. The migration role receives temporary `CREATE` access to `public` while historical migrations V1–V34 still require it. This privilege is revoked automatically by the migration callback after V38 has succeeded.
+The runtime role receives `USAGE` on `core`, `audit`, and `operations`, but cannot create objects there. Neither `dovaryn_api` nor `PUBLIC` may create objects in `public`. The migration role receives temporary `CREATE` access to `public` while historical migrations V1–V34 still require it. This privilege is revoked automatically after the migration callback succeeds.
 
 The script intentionally does not set or store passwords.
 
@@ -101,7 +102,7 @@ psql -h localhost -U postgres -d dovaryn_local -v ON_ERROR_STOP=1 -f scripts/db/
 
 Then run `flyway:info`, `flyway:validate`, and `flyway:migrate` as `dovaryn_migrator`.
 
-For a **fresh local installation**, only the bootstrap script is required before the first migration. The Flyway Maven Plugin then applies all pending versioned migrations. V35 moves application objects from `public` into `dovaryn_core`, and V36 hardens the `system_migration` identity, introduces Java-compatible identity normalization, and enforces the credential policy by user type. V37 renames `dovaryn_core` to `core`, and V38 moves the audit objects into `audit`. The `afterMigrate` callback applies the runtime privileges and removes the migration role's temporary `CREATE` privilege on `public`.
+For a **fresh local installation**, only the bootstrap script is required before the first migration. The Flyway Maven Plugin then applies all pending versioned migrations. V35 moves application objects from `public` into `dovaryn_core`, and V36 hardens the `system_migration` identity, introduces Java-compatible identity normalization, and enforces the credential policy by user type. V37 renames `dovaryn_core` to `core`, V38 moves the audit objects into `audit`, and V39 creates the job history and reconciliation findings in `operations`, including database-enforced job completion and retention controls. The `afterMigrate` callback applies the runtime privileges and removes the migration role's temporary `CREATE` privilege on `public`.
 
 The API must be started only after the migration operation has completed successfully.
 
@@ -111,11 +112,11 @@ For the complete database design, migration history, role privileges, and upgrad
 
 Set the `SPRING_PROFILES_ACTIVE` environment variable to select the active profile. It is required: the application has no default profile, so it cannot start without one.
 
-| Profile | Database       | Swagger UI / OpenAPI | Admin bootstrap required | Migration execution        |
-| ------- | -------------- | -------------------- | ------------------------ | -------------------------- |
-| `local` | `DB_LOCAL_URL` | Enabled              | No                       | Flyway Maven Plugin        |
-| `prod`  | `DB_PROD_URL`  | Disabled             | Yes                      | Flyway Maven Plugin        |
-| `test`  | `DB_TEST_URL`  | Disabled             | No                       | Spring Boot-managed Flyway |
+| Profile | Database        | Swagger UI / OpenAPI | Admin bootstrap required | Migration execution        |
+| ------- | --------------- | -------------------- | ------------------------ | -------------------------- |
+| `local` | `DB_LOCAL_URL`  | Enabled              | No                       | Flyway Maven Plugin        |
+| `prod`  | `DB_PROD_URL`   | Disabled             | Yes                      | Flyway Maven Plugin        |
+| `test`  | `DB_TEST_URL`   | Disabled             | No                       | Spring Boot-managed Flyway |
 
 The `local` profile is intended for development, `prod` for production deployments, and `test` for automated tests.
 
@@ -135,33 +136,33 @@ Use the `local` profile for development.
 
 The following table lists the environment variables used by each profile and by the independent migration process.
 
-| Variable                     | Required            | Description                                                                                       |
-| ---------------------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
-| `SPRING_PROFILES_ACTIVE`     | Yes                 | Active profile (`local`, `prod`, or `test`); the application does not start without one           |
-| `DB_LOCAL_URL`               | Local               | JDBC URL of the local PostgreSQL database                                                         |
-| `DB_LOCAL_USERNAME`          | Local               | Local runtime datasource username (`dovaryn_api`)                                                 |
-| `DB_LOCAL_PASSWORD`          | Local               | Local runtime datasource password                                                                 |
-| `DB_PROD_URL`                | Production          | JDBC URL of the production PostgreSQL database                                                    |
-| `DB_PROD_USERNAME`           | Production          | Production runtime datasource username (`dovaryn_api`)                                            |
-| `DB_PROD_PASSWORD`           | Production          | Production runtime datasource password                                                            |
-| `FLYWAY_URL`                 | Migration operation | JDBC URL used by the Flyway Maven Plugin                                                          |
-| `FLYWAY_USER`                | Migration operation | Migration database username (`dovaryn_migrator`)                                                  |
-| `FLYWAY_PASSWORD`            | Migration operation | Password of the migration database user                                                           |
-| `DB_TEST_URL`                | Test                | JDBC URL of the PostgreSQL test database                                                          |
-| `DB_TEST_USERNAME`           | Test                | Test database username (`dovaryn_tester`), used by both the application datasource and Flyway     |
-| `DB_TEST_PASSWORD`           | Test                | Test database password, used by both the application datasource and Flyway                        |
-| `JWT_SECRET`                 | Yes                 | Base64-encoded secret used to sign JWTs, with at least 256 bits of key material                   |
-| `AUDIT_LOCAL_HMAC_KEY`       | Local               | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
-| `AUDIT_PROD_HMAC_KEY`        | Production          | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
-| `AUDIT_TEST_HMAC_KEY`        | Test                | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
-| `ADMIN_FULL_NAME`            | Conditional         | Full name of the initial administrator                                                            |
-| `ADMIN_USERNAME`             | Conditional         | Username of the initial administrator                                                             |
-| `ADMIN_EMAIL`                | Conditional         | Email address of the initial administrator                                                        |
-| `ADMIN_PASSWORD`             | Conditional         | Password of the initial administrator                                                             |
-| `PROXY_IP_HEADER`            | No                  | Header with the original client IP behind a reverse proxy (for example, `X-Forwarded-For`)        |
-| `TRUSTED_PROXIES`            | No                  | Regular expression with the IPs of the trusted proxies; without it the header is ignored          |
-| `PROMETHEUS_SCRAPE_ENABLED`  | No                  | Enables the `/actuator/prometheus` scraping credential (default `false`)                          |
-| `PROMETHEUS_SCRAPE_PASSWORD` | Conditional         | Scraping password, required when scraping is enabled: 32 random bytes as unpadded URL-safe Base64 |
+| Variable                      | Required            | Description                                                                                       |
+| ----------------------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| `SPRING_PROFILES_ACTIVE`      | Yes                 | Active profile (`local`, `prod`, or `test`); the application does not start without one           |
+| `DB_LOCAL_URL`                | Local               | JDBC URL of the local PostgreSQL database                                                         |
+| `DB_LOCAL_USERNAME`           | Local               | Local runtime datasource username (`dovaryn_api`)                                                 |
+| `DB_LOCAL_PASSWORD`           | Local               | Local runtime datasource password                                                                 |
+| `DB_PROD_URL`                 | Production          | JDBC URL of the production PostgreSQL database                                                    |
+| `DB_PROD_USERNAME`            | Production          | Production runtime datasource username (`dovaryn_api`)                                            |
+| `DB_PROD_PASSWORD`            | Production          | Production runtime datasource password                                                            |
+| `FLYWAY_URL`                  | Migration operation | JDBC URL used by the Flyway Maven Plugin                                                          |
+| `FLYWAY_USER`                 | Migration operation | Migration database username (`dovaryn_migrator`)                                                  |
+| `FLYWAY_PASSWORD`             | Migration operation | Password of the migration database user                                                           |
+| `DB_TEST_URL`                 | Test                | JDBC URL of the PostgreSQL test database                                                          |
+| `DB_TEST_USERNAME`            | Test                | Test database username (`dovaryn_tester`), used by both the application datasource and Flyway     |
+| `DB_TEST_PASSWORD`            | Test                | Test database password, used by both the application datasource and Flyway                        |
+| `JWT_SECRET`                  | Yes                 | Base64-encoded secret used to sign JWTs, with at least 256 bits of key material                   |
+| `AUDIT_LOCAL_HMAC_KEY`        | Local               | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
+| `AUDIT_PROD_HMAC_KEY`         | Production          | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
+| `AUDIT_TEST_HMAC_KEY`         | Test                | Base64-encoded secret for audit username pseudonymization (at least 256 bits)                     |
+| `ADMIN_FULL_NAME`             | Conditional         | Full name of the initial administrator                                                            |
+| `ADMIN_USERNAME`              | Conditional         | Username of the initial administrator                                                             |
+| `ADMIN_EMAIL`                 | Conditional         | Email address of the initial administrator                                                        |
+| `ADMIN_PASSWORD`              | Conditional         | Password of the initial administrator                                                             |
+| `PROXY_IP_HEADER`             | No                  | Header with the original client IP behind a reverse proxy (for example, `X-Forwarded-For`)        |
+| `TRUSTED_PROXIES`             | No                  | Regular expression with the IPs of the trusted proxies; without it the header is ignored          |
+| `PROMETHEUS_SCRAPE_ENABLED`   | No                  | Enables the `/actuator/prometheus` scraping credential (default `false`)                          |
+| `PROMETHEUS_SCRAPE_PASSWORD`  | Conditional         | Scraping password, required when scraping is enabled: 32 random bytes as unpadded URL-safe Base64 |
 
 `Local`, `Production`, and `Test` indicate that the corresponding variables are required when running with that profile.
 
@@ -183,7 +184,7 @@ For the `ADMIN_*` variables, `Conditional` means they are required only when no 
 Database credentials are separated according to their responsibilities:
 
 - `DB_LOCAL_USERNAME` and `DB_LOCAL_PASSWORD`, or their `DB_PROD_*` equivalents, identify the runtime database user (`dovaryn_api`). This user performs application operations and should receive only the table, column, sequence, and function privileges required by the application. It should not own database objects or have privileges to change the database schema.
-- `FLYWAY_USER` and `FLYWAY_PASSWORD` identify the migration database user (`dovaryn_migrator`). This user applies schema migrations and owns the application objects in `core` and the Flyway history in `flyway`. It has `USAGE` and `CREATE` on both schemas. Its temporary `CREATE` privilege on `public` is removed automatically by the migration callback after V38.
+- `FLYWAY_USER` and `FLYWAY_PASSWORD` identify the migration database user (`dovaryn_migrator`). This user applies schema migrations and owns the application objects in `core`, `audit`, and `operations`, as well as the Flyway history in `flyway`. It has `USAGE` and `CREATE` on the managed schemas. Its temporary `CREATE` privilege on `public` is removed automatically after the migration callback succeeds.
 - In the `test` profile, `DB_TEST_USERNAME` and `DB_TEST_PASSWORD` are used by both the application datasource and Spring Boot-managed Flyway. The dedicated `dovaryn_tester` role owns the test database and the schemas provisioned for tests. A separate migration user is not required.
 
 The Flyway Maven Plugin is configured independently in `pom.xml`:
@@ -229,19 +230,21 @@ For an existing database using the legacy schema layout, also complete the owner
 
 The callback `database/callback/afterMigrate__apply_runtime_privileges.sql` is configured in the Flyway Maven Plugin through `callbackLocations`.
 
-During the migration operation, Flyway executes this callback as `dovaryn_migrator`. It first validates its prerequisites (V35 and V37 recorded as successful, ownership of the `core` schema and its objects by `dovaryn_migrator`, and the security configuration of `next_employee_id()` and of the administrative helpers). It then resets the privileges of `PUBLIC` and `dovaryn_api` on every existing object in `core` and applies the runtime role's explicit table, column, sequence, and function privileges. It also removes default privileges that could otherwise expose newly created tables, sequences, or functions to the runtime role or `PUBLIC`.
+During the migration operation, Flyway executes this callback as `dovaryn_migrator`. It first validates its prerequisites: V35, V37, V38, and V39 must be recorded as successful; `dovaryn_migrator` must own the `core`, `audit`, and `operations` schemas and every managed object in them; and the security configuration of `core.next_employee_id()`, the operations cleanup function, and the administrative helpers must be valid. It then resets the privileges of `PUBLIC` and `dovaryn_api` on every existing table, sequence, and function in `core`, `audit`, and `operations`, and applies the runtime role's explicit table, column, sequence, and function privileges. It also removes default privileges that could otherwise expose newly created tables, sequences, or functions to the runtime role or `PUBLIC`.
 
-The callback explicitly grants `EXECUTE` on `core.trim_java(TEXT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. The function is required by the database constraints that enforce Java-compatible normalization of reserved usernames and e-mails. Trigger functions, including `protect_system_migration_identity()`, remain inaccessible for direct execution by the runtime role.
+The callback verifies that `operations.delete_expired_job_executions(BIGINT)` is owned by `dovaryn_migrator`, is declared `SECURITY DEFINER`, and has the pinned `search_path` `pg_catalog, pg_temp`. It grants `EXECUTE` on this function to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. The function is the only runtime path for deleting expired job history: `dovaryn_api` does not receive direct `DELETE` or `TRUNCATE` privileges on `operations.job_executions`.
+
+The callback explicitly grants `EXECUTE` on `core.trim_java(TEXT)` to `dovaryn_api`, while keeping execution revoked from `PUBLIC`. The function is required by the database constraints that enforce Java-compatible normalization of reserved usernames and e-mails. Trigger functions, including `protect_system_migration_identity()` and the operations trigger functions, remain inaccessible for direct execution by the runtime role.
 
 As its last step, the callback invokes the restricted administrative helper in `dovaryn_admin` to revoke the migration role's temporary `CREATE` privilege on `public`. No separate post-migration administrator action is required.
 
-When adding a table, sequence, or function to `core`, add its grants to this callback explicitly. If the callback aborts with an ownership error, transfer the offending object to `dovaryn_migrator` as a PostgreSQL superuser (`ALTER TABLE|SEQUENCE|FUNCTION ... OWNER TO dovaryn_migrator`) instead of weakening the check. Any other role that needs access to `core`, such as a reporting or backup role, must receive explicit grants because the callback revokes access inherited from `PUBLIC`.
+When adding a table, sequence, or function to `core`, `audit`, or `operations`, add its grants to this callback explicitly. If the callback aborts with an ownership error, transfer the offending object to `dovaryn_migrator` as a PostgreSQL superuser (`ALTER TABLE|SEQUENCE|FUNCTION ... OWNER TO dovaryn_migrator`) instead of weakening the check. Any other role that needs access to these schemas, such as a reporting or backup role, must receive explicit grants because the callback revokes access inherited from `PUBLIC`.
 
 The callback is part of the independent Flyway migration operation. It is not executed during Spring Boot application startup.
 
 If Flyway connects as any user other than `dovaryn_migrator`, the callback fails with an explicit error instead of silently applying an incomplete privilege policy. Verify the migration credentials if this happens. The Maven migration operation must complete successfully before starting or returning the API to normal operation.
 
-The regular `test` profile does not register the `database/callback` privilege callback. It uses the test database credentials for both Flyway and the application datasource, keeping test fixture permissions separate from local and production privileges. The dedicated least-privilege integration tests load the callback explicitly while connected as `dovaryn_migrator`.
+The regular `test` profile does not register the `database/callback` privilege callback. It uses the test database credentials for both Flyway and the application datasource, keeping test fixture permissions separate from local and production privileges. The dedicated least-privilege integration tests load it explicitly while connected as `dovaryn_migrator`.
 
 #### Flyway session timezone
 
@@ -304,14 +307,17 @@ Store the generated value in the environment-specific secret configuration.
 
 The scheduled jobs use the `America/Sao_Paulo` time zone and are configured through Spring cron expressions:
 
-| Job                    | Default schedule      | Property                                    | Notes                                                                                                                                                                                                                                       |
-| ---------------------- | --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Daily yield            | 00:05 (`0 5 0 * * *`) | `core.yield.daily.cron`                     | —                                                                                                                                                                                                                                           |
-| Balance reconciliation | 03:00                 | `core.balance.reconciliation.cron`          | Diagnostic only; does not modify balances or transaction history. Also runs asynchronously after startup, except in the `test` profile.                                                                                                     |
-| Idempotency cleanup    | 03:30                 | `core.transaction.idempotency.cleanup-cron` | Retention set by `core.transaction.idempotency.retention-days` (default 7). Expired records are also cleaned up asynchronously after startup, so cleanup missed while the application was offline does not wait for the next scheduled run. |
-| Audit snapshot cleanup | Every 5 minutes       | `core.audit.snapshot.cleanup-cron`          | A snapshot expires 15 minutes after creation, and queries ignore expired snapshots even before cleanup removes them. The `test` profile disables the schedule (`-`).                                                                        |
+| Job                    | Default schedule        | Property                                    | Notes                                                                                                                                                                                                                                         |
+| ---------------------- | ----------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily yield            | 00:05 (`0 5 0 * * *`)    | `core.yield.daily.cron`                     | —                                                                                                                                                                                                                                             |
+| Balance reconciliation | 03:00                   | `core.balance.reconciliation.cron`          | Diagnostic only; does not modify balances or transaction history. Also runs asynchronously after startup, except in the `test` profile.                                                                                                      |
+| Job history cleanup    | 03:45                   | `core.operations.history.cleanup-cron`      | Deletes eligible history older than `core.operations.history.retention` (minimum 14 days), preserving the latest successful execution for each job. The database controls `finished_at` and authorizes deletion through a restricted cleanup function. Also runs at startup. |
+| Idempotency cleanup    | 03:30                   | `core.transaction.idempotency.cleanup-cron` | Retention set by `core.transaction.idempotency.retention-days` (default 7). Expired records are also cleaned up asynchronously after startup, so cleanup missed while the application was offline does not wait for the next scheduled run.                 |
+| Audit snapshot cleanup | Every 5 minutes          | `core.audit.snapshot.cleanup-cron`          | A snapshot expires 15 minutes after creation, and queries ignore expired snapshots even before cleanup removes them. The `test` profile disables the schedule (`-`).                                                                         |
 
 The balance reconciliation job checks account balances against the latest transaction snapshots and detects breaks in the historical balance chain.
+
+The job history cleanup job calls `operations.delete_expired_job_executions(BIGINT)` rather than deleting rows directly. The database enforces a 14-day minimum retention, assigns `finished_at` when an execution leaves `RUNNING`, prevents updates after completion, and preserves the latest successful execution for each job during cleanup.
 
 The base URLs for the address lookup providers are defined in `application.properties`:
 
@@ -407,10 +413,10 @@ For request examples, see the [API reference](API_REFERENCE.md).
 
 `compose.yaml` runs Prometheus and Grafana locally. The API is not part of the Compose project: it runs on the host, and Prometheus reaches it at `host.docker.internal:8080`.
 
-| Service    | URL                     | Credential                                  |
-| ---------- | ----------------------- | ------------------------------------------- |
-| Prometheus | `http://localhost:9090` | None                                        |
-| Grafana    | `http://localhost:3000` | `admin` and the Grafana admin password file |
+| Service    | URL                       | Credential                                   |
+| ---------- | ------------------------- | -------------------------------------------- |
+| Prometheus | `http://localhost:9090`   | None                                         |
+| Grafana    | `http://localhost:3000`   | `admin` and the Grafana admin password file  |
 
 Both ports are bound to `127.0.0.1` only.
 
@@ -475,8 +481,8 @@ docker compose ps
 
 In Prometheus, **Status > Target health** must show the `dovaryn` job as `UP`. In Grafana, open the **Dovaryn** folder to find the provisioned dashboard.
 
-| Symptom                      | Likely cause                                                              |
-| ---------------------------- | ------------------------------------------------------------------------- |
+| Symptom                      | Likely cause                                                               |
+| ---------------------------- | -------------------------------------------------------------------------- |
 | Target returns `401`         | Scraping disabled, or the API password differs from the secret file       |
 | Target connection refused    | API not running on port 8080, or a host firewall blocking the container   |
 | Grafana rejects the password | The password file changed after the `grafana_data` volume was initialized |
@@ -531,9 +537,10 @@ Flyway does not create schemas. Before the first test run, connect to `dovaryn_t
 CREATE SCHEMA flyway AUTHORIZATION dovaryn_tester;
 CREATE SCHEMA dovaryn_core AUTHORIZATION dovaryn_tester;
 CREATE SCHEMA audit AUTHORIZATION dovaryn_tester;
+CREATE SCHEMA operations AUTHORIZATION dovaryn_tester;
 ```
 
-Create the application schema as `dovaryn_core`: V35 moves the objects into it and V37 renames it to `core`. V38 moves the audit objects into `audit`.
+Create the application schema as `dovaryn_core`: V35 moves the objects into it and V37 renames it to `core`. V38 moves the audit objects into `audit`, and V39 creates the job history tables, reconciliation findings, and database-side job history controls in `operations`.
 
 A test database that still keeps its Flyway history in `dovaryn_core` must be dropped and recreated.
 
@@ -546,7 +553,7 @@ The commands below generate two independent Base64-encoded secrets for the curre
 ```powershell
 $env:DB_TEST_URL = "jdbc:" + "postgresql://localhost:5432/dovaryn_test"
 $env:DB_TEST_USERNAME = "dovaryn_tester"
-$env:DB_TEST_PASSWORD =...
+$env:DB_TEST_PASSWORD = ...
 
 function New-Base64Secret {
     $bytes = [byte[]]::new(32)
@@ -580,13 +587,13 @@ The runtime role's least-privilege grants are verified by `LeastPrivilegeSmokeTe
 
 Both tests use dedicated `PRIVILEGE_TEST_*` environment variables.
 
-`LeastPrivilegeSmokeTests` does not start the Spring application context. It creates Flyway instances programmatically to migrate the privilege-test database and verify the runtime role's permissions. Its Flyway configuration includes `filesystem:database/migration` and `filesystem:database/callback`, allowing the test to verify the production privilege callback as well. It verifies that `dovaryn_api` can execute `trim_java(TEXT)`, that `PUBLIC` cannot execute it, that the function matches Java's `String.trim()` behavior for the tested character boundaries, and that the runtime role cannot directly execute the identity or ledger trigger functions.
+`LeastPrivilegeSmokeTests` does not start the Spring application context. It creates Flyway instances programmatically to migrate the privilege-test database and verify the runtime role's permissions. Its Flyway configuration includes `filesystem:database/migration` and `filesystem:database/callback`, allowing the test to verify the production privilege callback as well. It verifies that `dovaryn_api` can execute `core.trim_java(TEXT)` and `operations.delete_expired_job_executions(BIGINT)`, that `PUBLIC` cannot execute either function, that the runtime role cannot directly delete or truncate job history or modify `finished_at`, that the database rejects a cleanup retention below 14 days, that `trim_java(TEXT)` matches Java's `String.trim()` behavior for the tested character boundaries, and that the runtime role cannot directly execute the identity, ledger, or operations trigger functions.
 
 `RuntimePrivilegesEndToEndTests` starts the full application with the datasource connected as `dovaryn_api` and Flyway as `dovaryn_migrator`. It also explicitly configures `flyway` as the Flyway default schema.
 
 For local execution, create an empty `dovaryn_privilege_test` database. Run `scripts/db/bootstrap-roles.sql` as a PostgreSQL administrator against that database, then set the passwords for `dovaryn_migrator` and `dovaryn_api` to match the corresponding `PRIVILEGE_TEST_*` environment variables.
 
-The tests apply the database migrations themselves. `dovaryn_api` has no `DELETE` privilege, so the end-to-end test leaves its fixtures in the database, with identifiers unique per run.
+The tests apply the database migrations themselves. `dovaryn_api` has no direct `DELETE` privilege on job history, so the end-to-end test leaves its fixtures in the database, with identifiers unique per run.
 
 > [!WARNING]
 > Use a throwaway database for these tests.
@@ -598,9 +605,9 @@ Run the following commands from the repository root, in this order. The smoke te
 ```powershell
 $env:PRIVILEGE_TEST_DB_URL = "jdbc:"+ "postgresql://localhost:5432/dovaryn_privilege_test"
 $env:PRIVILEGE_TEST_MIGRATOR_USER = "dovaryn_migrator"
-$env:PRIVILEGE_TEST_MIGRATOR_PASSWORD =...
+$env:PRIVILEGE_TEST_MIGRATOR_PASSWORD = ...
 $env:PRIVILEGE_TEST_APP_USER = "dovaryn_api"
-$env:PRIVILEGE_TEST_APP_PASSWORD =...
+$env:PRIVILEGE_TEST_APP_PASSWORD = ...
 
 .\mvnw.cmd test "-Dtest=LeastPrivilegeSmokeTests"
 .\mvnw.cmd test "-Dtest=RuntimePrivilegesEndToEndTests"
@@ -622,7 +629,7 @@ export PRIVILEGE_TEST_APP_PASSWORD=...
 
 Use passwords configured specifically for this throwaway test database. Do not reuse production credentials.
 
-`LegacyDatabaseUpgradeTests` validates the database upgrade path using dedicated legacy database fixtures. It applies V20–V34 first, then V35 and V36, then V37, V38, and the final privilege callback. It verifies the migration history, object ownership and placement, the existence of `core.trim_java(TEXT)`, the hardened `system_migration` identity, all five validated constraints relevant to the reserved identity and credential policy (including the updated V11 and V15 constraints), the identity protection trigger, and the final runtime privileges. Before V37, it moves the history back to `dovaryn_core`, reruns `bootstrap-roles.sql`, and verifies that `move-flyway-history-to-metadata-schema.sql` relocates it unchanged and can be run again. After V37, it verifies that the script rejects history stored in `core`.
+`LegacyDatabaseUpgradeTests` validates the database upgrade path using dedicated legacy database fixtures. It applies V20–V34 first, then V35 and V36, then V37, V38, and V39, followed by the final privilege callback. It verifies the migration history, object ownership and placement, the existence of `core.trim_java(TEXT)`, the hardened `system_migration` identity, the operations job history objects and cleanup routine, all five validated constraints relevant to the reserved identity and credential policy (including the updated V11 and V15 constraints), the identity protection trigger, and the final runtime privileges. Before V37, it moves the history back to `dovaryn_core`, reruns `bootstrap-roles.sql`, and verifies that `move-flyway-history-to-metadata-schema.sql` relocates it unchanged and can be run again. After V37, it verifies that the script rejects history stored in `core`.
 
 ### Running the tests
 
@@ -651,7 +658,7 @@ The test suite contains more than 1,000 test methods, including parameterized te
   - **Concurrency** (`concurrency`): withdrawals that must not overdraw an account, deposits that must not be lost, mixed deposits and withdrawals, opposite transfers without deadlocks, multiple transfers into the same account, transfers constrained by available balance, concurrent daily yield processing, and account cancellation racing with deposits.
   - **Historical balance** (`balance`): start-of-day balance reconstruction, including rejection of the stored snapshot when a backdated yield was recorded after newer transactions.
   - **Daily yield** (`yield`): recovery of pending dates with compounded yields, and atomic persistence of the yield transaction and its audit event.
-  - **Reconciliation** (`reconciliation`): balance snapshots after each operation, divergence between account balance and ledger, and broken or corrupted balance chains.
+  - **Reconciliation** (`reconciliation`): balance snapshots after each operation, divergence between account balance and ledger, broken or corrupted balance chains, and operations job-history retention behavior, including database-assigned completion timestamps, immutable completed executions, the minimum retention period, cascading finding cleanup, and preservation of the latest successful execution per job.
   - **Query snapshots** (`snapshot`): stable pagination when transactions are inserted between page requests, including an initially empty history.
 - **User integration tests** against PostgreSQL. `PasswordChangeTests` covers password changes, login using the new password, token revocation after password changes, validation failures, deactivated users, tokens remaining revoked after reactivation, and concurrent password changes. `UserDeactivationConcurrencyTests` verifies that concurrent administrator deactivations leave one active administrator and that simultaneous duplicate deactivations are idempotent. `UserRoleChangeConcurrencyTests` verifies that administrators demoting each other concurrently never leave the system without an active administrator, and covers self role change rejection, token revocation, and the audit event with the previous and new role.
 - **Transaction idempotency tests** against PostgreSQL and unit tests. `IdempotencyIntegrationTests` covers repeated requests, replay of the original result, conflicts when a key is reused with different data, rollback behavior, and concurrent requests. `IdempotencyCleanupTests` verifies retention cleanup against PostgreSQL. `CleanupStartupRecoveryTests` verifies asynchronous startup scheduling, cleanup execution, and handling of unexpected failures.

@@ -77,6 +77,9 @@ public class BalanceReconciliationService {
       );
     }
 
-    return new BalanceReconciliationResult(findings);
+    return new BalanceReconciliationResult(
+        findings,
+        Math.toIntExact(balanceReconciliationRepository.countAccounts())
+    );
   }
 }

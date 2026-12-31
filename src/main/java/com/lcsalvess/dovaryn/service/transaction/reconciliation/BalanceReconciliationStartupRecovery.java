@@ -1,5 +1,6 @@
 package com.lcsalvess.dovaryn.service.transaction.reconciliation;
 
+import com.lcsalvess.dovaryn.entity.operations.ExecutionTrigger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -61,7 +62,9 @@ public class BalanceReconciliationStartupRecovery {
   void reconcileWithRetries() {
     for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
-        int affectedAccounts = balanceReconciliationJob.reconcile();
+        int affectedAccounts = balanceReconciliationJob.reconcile(
+            ExecutionTrigger.STARTUP
+        );
 
         log.info(
             "Startup balance reconciliation completed: "
